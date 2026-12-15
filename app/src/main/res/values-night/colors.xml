@@ -1,0 +1,10 @@
+<resources>
+    <color name="page">#000000</color>
+    <color name="group">#1C1C1E</color>
+    <color name="label">#F5F5F7</color>
+    <color name="secondary">#B0B0B8</color>
+    <color name="separator">#55A5A5AC</color>
+    <color name="accent">#59ACFF</color>
+    <color name="positive">#46D880</color>
+    <color name="switch_off">#48484A</color>
+</resources>

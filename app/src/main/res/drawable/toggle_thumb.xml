@@ -1,0 +1,9 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 水平留白由轨道承担，避免开关在两端抵消滑块自身的光学边距。 -->
+    <item android:top="2dp" android:bottom="2dp">
+        <shape android:shape="oval">
+            <size android:width="26dp" android:height="26dp" />
+            <solid android:color="@android:color/white" />
+        </shape>
+    </item>
+</layer-list>

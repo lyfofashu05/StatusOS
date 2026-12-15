@@ -1,0 +1,1245 @@
+package io.github.xkkabishou.vtios.xposed
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.text.style.MetricAffectingSpan
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+import io.github.xkkabishou.vtios.config.HookConfig
+import io.github.xkkabishou.vtios.model.BatteryDisplayState
+import io.github.xkkabishou.vtios.model.IosStatusRules
+import io.github.xkkabishou.vtios.model.LeadingAccessory
+import io.github.xkkabishou.vtios.model.NetworkDisplayState
+import io.github.xkkabishou.vtios.xposed.ui.IosBatteryDrawer
+import io.github.xkkabishou.vtios.xposed.ui.IosControlCenterHeaderView
+import io.github.xkkabishou.vtios.xposed.ui.IosControlCenterRenderer
+import io.github.xkkabishou.vtios.xposed.ui.IosNetworkClusterView
+import io.github.xkkabishou.vtios.xposed.ui.IosStatusAccessorySpan
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+import kotlin.math.roundToInt
+
+/**
+ * 管理 OriginOS 7 状态栏和锁屏状态栏。
+ * 独立控制中心顶部单独布局，其余面板由各自的开关控制。
+ */
+object SystemUiIosBarHook {
+
+    private const val TAG_CLUSTER = "origin_ios_cluster"
+    private const val TAG_QS_HEADER = "origin_ios_qs_header"
+
+    private const val CLS_PHONE_STATUS_BAR_VIEW = "com.android.systemui.statusbar.phone.PhoneStatusBarView"
+    private const val CLS_KEYGUARD_STATUS_BAR_VIEW = "com.vivo.systemui.statusbar.phone.VivoKeyguardStatusBarView"
+    private const val CLS_KEYGUARD_CARRIER_LABEL = "com.vivo.systemui.statusbar.network.KeyguardCarrierLabel"
+    private const val CLS_SPLIT_QS_STATUS_BAR = "com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer"
+    private const val CLS_BASE_QS_STATUS = "com.vivo.systemui.qs.BaseQsStatusContainer"
+    private const val CLS_BLOCKABLE_LINEAR_LAYOUT = "com.vivo.systemui.statusbar.phone.BlockableLinearLayout"
+    private const val CLS_STATUS_ICON_CONTAINER = "com.android.systemui.statusbar.phone.StatusIconContainer"
+    private const val CLS_NOTIFICATION_ICON_CONTAINER = "com.android.systemui.statusbar.phone.NotificationIconContainer"
+    private const val CLS_ISLAND_INJECTOR = "com.vivo.systemui.plugin.VivoStatusBarIsLandInjector"
+    private const val CLS_STATUS_ISLAND_POLICY = "com.vivo.systemui.statusbar.island.StatusIslandPolicy"
+    private const val CLS_CLOCK = "com.android.systemui.statusbar.policy.Clock"
+    private const val CLS_VIVO_BATTERY_METER = "com.vivo.systemui.battery.VivoBatteryMeterView"
+    private const val CLS_BATTERY_METER = "com.android.systemui.battery.BatteryMeterView"
+    private const val CLS_VIVO_HOR_BATTERY = "com.vivo.systemui.battery.VivoHorBatteryIconView"
+    private const val CLS_VIVO_VER_BATTERY = "com.vivo.systemui.battery.VivoVerBatteryIconView"
+    private const val CLS_VIVO_CIR_BATTERY = "com.vivo.systemui.battery.VivoCirBatteryIconView"
+
+    private val batteryToCluster = WeakHashMap<View, WeakReference<IosNetworkClusterView>>()
+    private val containerToCluster = WeakHashMap<View, WeakReference<IosNetworkClusterView>>()
+    private val clusterIsTopBar = WeakHashMap<IosNetworkClusterView, Boolean>()
+    private val trackedClusters = mutableListOf<WeakReference<IosNetworkClusterView>>()
+    private val trackedBars = mutableListOf<WeakReference<ViewGroup>>()
+    private val trackedSplitQs = mutableListOf<WeakReference<ViewGroup>>()
+    private val trackedClocks = mutableListOf<WeakReference<TextView>>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var cachedSbContentsId = 0
+    private var cachedSystemIconsId = 0
+    private var cachedBatteryId = 0
+
+    @Volatile
+    private var currentIslandWidthPx: Float = 0f
+
+    @Volatile
+    private var currentIslandAvoidTxPx: Float = 0f
+
+    private val clocksHiddenForIsland = WeakHashMap<TextView, Boolean>()
+    private val trackedEndLayoutListeners = WeakHashMap<View, Boolean>()
+    private val trackedQsIconContainers = WeakHashMap<View, Boolean>()
+    private val trackedKeyguardCarriers = WeakHashMap<TextView, Int>()
+    private val keyguardCarrierOverridden = WeakHashMap<TextView, Boolean>()
+    private var updatingKeyguardCarrier = false
+    @Volatile
+    private var installed = false
+    private var systemUiClassLoader: ClassLoader? = null
+
+    fun install(classLoader: ClassLoader, config: HookConfig) {
+        if (installed) return
+        if (XposedHelpers.findClassIfExists(CLS_PHONE_STATUS_BAR_VIEW, classLoader) == null) return
+        installed = true
+        systemUiClassLoader = classLoader
+        IosStatusStateMonitor.onConfigReloaded = {
+            refreshAllTrackedViews(config)
+        }
+        IosStatusStateMonitor.onIndicatorsChanged = {
+            synchronized(trackedClocks) {
+                trackedClocks.forEach { ref ->
+                    ref.get()?.let { clock -> runCatching { XposedHelpers.callMethod(clock, "updateClock") } }
+                }
+            }
+        }
+        IosStatusStateMonitor.onNetworkStateChanged = { state ->
+            syncAllKeyguardCarriers(state, config)
+            synchronized(trackedBars) {
+                trackedBars.removeAll { it.get() == null }
+                trackedBars.forEach { ref -> ref.get()?.let { layoutEndGroup(it, config) } }
+            }
+        }
+
+        hookBatteryViews(classLoader, config)
+        hookStatusIconContainer(classLoader, config)
+        hookIslandAvoidance(classLoader, config)
+        hookStatusBarContainers(classLoader, config)
+        hookKeyguardCarrierLabels(classLoader, config)
+        hookSplitQsStatusBar(classLoader, config)
+        hookClock(classLoader, config)
+        hookNotificationIconContainer(classLoader, config)
+    }
+
+    private fun refreshAllTrackedViews(config: HookConfig) {
+        val scale = config.getScaleFactor()
+        val dualStacked = config.isDualSimStacked()
+        synchronized(trackedBars) {
+            trackedBars.removeAll { it.get() == null }
+            trackedBars.forEach { ref ->
+                val bar = ref.get() ?: return@forEach
+                bar.post { applyBarLayout(bar, config) }
+            }
+        }
+        synchronized(trackedClocks) {
+            trackedClocks.removeAll { it.get() == null }
+            trackedClocks.forEach { ref ->
+                val clock = ref.get() ?: return@forEach
+                clock.post {
+                    styleClockView(clock, config)
+                    applyIslandAvoidanceForClock(clock, config)
+                }
+            }
+        }
+        synchronized(trackedClusters) {
+            trackedClusters.removeAll { it.get() == null }
+            trackedClusters.forEach { ref ->
+                val cluster = ref.get() ?: return@forEach
+                cluster.post {
+                    cluster.updateStyle(scale, dualStacked)
+                }
+            }
+        }
+        synchronized(trackedSplitQs) {
+            trackedSplitQs.removeAll { it.get() == null }
+            trackedSplitQs.forEach { ref ->
+                val qs = ref.get() ?: return@forEach
+                qs.post { applySplitQsLayout(qs, config) }
+            }
+        }
+        mainHandler.post {
+            syncAllKeyguardCarriers(IosStatusStateMonitor.getCurrentNetworkState(), config)
+        }
+    }
+
+    private fun isTargetLocation(locationObj: Any?): Boolean {
+        val name = locationObj?.toString() ?: return true
+        return name == "HOME" || name == "KEYGUARD" || name == "SPLIT_QS" || name == "QS"
+    }
+
+    private fun isBatteryTarget(batteryMeterOrIcon: View): Boolean {
+        val loc = runCatching { XposedHelpers.getObjectField(batteryMeterOrIcon, "mLocation") }.getOrNull()
+        if (loc != null) return isTargetLocation(loc)
+        var p = batteryMeterOrIcon.parent
+        while (p is View) {
+            val cls = p.javaClass.name
+            if (cls.contains("MergeQs", ignoreCase = true)) {
+                return false
+            }
+            if (cls == CLS_PHONE_STATUS_BAR_VIEW ||
+                cls == CLS_KEYGUARD_STATUS_BAR_VIEW ||
+                cls == CLS_SPLIT_QS_STATUS_BAR
+            ) {
+                return true
+            }
+            p = p.parent
+        }
+        return false
+    }
+
+    private fun hookBatteryViews(classLoader: ClassLoader, config: HookConfig) {
+        // 在目标状态栏采用横向电池布局，兼容系统原先的竖向和圆形设置。
+        runCatching {
+            val vivoBatteryMeter = XposedHelpers.findClass(CLS_VIVO_BATTERY_METER, classLoader)
+            XposedBridge.hookAllMethods(vivoBatteryMeter, "getBatteryStyleMode", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isIosBatteryCapsule()) return
+                    val view = param.thisObject as? View ?: return
+                    if (isBatteryTarget(view)) {
+                        param.result = 1 // 系统横向电池视图 VivoHorBatteryIconView。
+                    }
+                }
+            })
+
+            XposedBridge.hookAllMethods(vivoBatteryMeter, "onDarkChanged", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val view = param.thisObject as? View ?: return
+                    val intensity = (param.args.getOrNull(1) as? Float) ?: 0f
+                    val rawTint = (param.args.getOrNull(2) as? Int) ?: -1
+                    val resolvedTint = resolveAreaTint(view, rawTint)
+                    synchronized(batteryToCluster) {
+                        batteryToCluster[view]?.get()?.updateDarkTint(intensity, resolvedTint)
+                    }
+                }
+            })
+
+            XposedBridge.hookAllMethods(vivoBatteryMeter, "updateColors", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val view = param.thisObject as? View ?: return
+                    val rawTint = (param.args.getOrNull(2) as? Int) ?: -1
+                    val intensity = runCatching { XposedHelpers.getFloatField(view, "mDarkIntensity") }.getOrDefault(0f)
+                    val resolvedTint = resolveAreaTint(view, rawTint)
+                    synchronized(batteryToCluster) {
+                        batteryToCluster[view]?.get()?.updateDarkTint(intensity, resolvedTint)
+                    }
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: VivoBatteryMeterView hook failed: $it") }
+
+        // 隐藏外置百分比，并在系统缩放电池图标后重新应用尺寸。
+        runCatching {
+            val batteryMeter = XposedHelpers.findClass(CLS_BATTERY_METER, classLoader)
+            XposedBridge.hookAllMethods(batteryMeter, "updateShowPercent", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isIosBatteryCapsule()) return
+                    val view = param.thisObject as? View ?: return
+                    if (!isBatteryTarget(view)) return
+                    val pctView = runCatching {
+                        XposedHelpers.getObjectField(view, "mBatteryPercentView") as? TextView
+                    }.getOrNull()
+                    if (pctView != null) {
+                        pctView.visibility = View.GONE
+                    }
+                }
+            })
+            // 系统缩放会叠加状态栏系数和电池保护模式的宽高倍率，需要在缩放完成后恢复测量尺寸。
+            XposedBridge.hookAllMethods(batteryMeter, "scaleBatteryMeterViews", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isIosBatteryCapsule()) return
+                    val meter = param.thisObject as? View ?: return
+                    if (!isBatteryTarget(meter)) return
+                    val iconView = runCatching {
+                        XposedHelpers.getObjectField(meter, "mBatteryIconView") as? View
+                    }.getOrNull() ?: return
+                    val density = iconView.resources.displayMetrics.density
+                    val scale = config.getScaleFactor()
+                    val targetW = batteryWidthPx(iconView, density, scale)
+                    val targetH = IosBatteryDrawer.measureHeightPx(density, scale)
+                    val lp = (iconView.layoutParams as? LinearLayout.LayoutParams)
+                        ?: LinearLayout.LayoutParams(targetW, targetH)
+                    if (lp.width != targetW || lp.height != targetH || lp.topMargin != 0 || lp.gravity != Gravity.CENTER_VERTICAL) {
+                        lp.width = targetW
+                        lp.height = targetH
+                        lp.setMargins(0, 0, 0, 0)
+                        lp.gravity = Gravity.CENTER_VERTICAL
+                        iconView.layoutParams = lp
+                    }
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: BatteryMeterView hook failed: $it") }
+
+        // 固定电池视图尺寸，在系统电池基类的子类上绘制动态胶囊。
+        val iconClasses = listOf(CLS_VIVO_HOR_BATTERY, CLS_VIVO_VER_BATTERY, CLS_VIVO_CIR_BATTERY)
+        for (clsName in iconClasses) {
+            runCatching {
+                val cls = XposedHelpers.findClass(clsName, classLoader)
+                XposedBridge.hookAllMethods(cls, "getBatteryLayoutParams", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!config.isEnabled() || !config.isIosBatteryCapsule()) return
+                        val view = param.thisObject as? View ?: return
+                        if (!isBatteryTarget(view)) return
+                        val density = view.resources.displayMetrics.density
+                        val scale = config.getScaleFactor()
+                        val lp = LinearLayout.LayoutParams(
+                            batteryWidthPx(view, density, scale),
+                            IosBatteryDrawer.measureHeightPx(density, scale)
+                        )
+                        lp.gravity = Gravity.CENTER_VERTICAL
+                        param.result = lp
+                    }
+                })
+
+                XposedBridge.hookAllMethods(cls, "onDraw", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!config.isEnabled() || !config.isIosBatteryCapsule()) return
+                        val view = param.thisObject as? View ?: return
+                        if (!isBatteryTarget(view)) return
+                        val canvas = param.args.firstOrNull() as? Canvas ?: return
+                        IosStatusStateMonitor.registerBatteryView(view)
+
+                        val level = runCatching { XposedHelpers.getIntField(view, "mBatteryLevel") }.getOrDefault(100)
+                        val pluggedIn = runCatching { XposedHelpers.getBooleanField(view, "mPluggedIn") }.getOrDefault(false)
+                        val charging = runCatching { XposedHelpers.getBooleanField(view, "mCharging") }.getOrDefault(false)
+                        val charged = runCatching { XposedHelpers.getBooleanField(view, "mCharged") }.getOrDefault(false)
+                        val powerSave = runCatching { XposedHelpers.getBooleanField(view, "mIsPowerSave") }.getOrDefault(false)
+                        val darkIntensity = runCatching { XposedHelpers.getFloatField(view, "mDarkIntensity") }.getOrDefault(0f)
+                        val rawTint = runCatching { XposedHelpers.getIntField(view, "mIconTint") }.getOrDefault(-1)
+                        val iconTint = resolveAreaTint(view, rawTint)
+
+                        val state = IosStatusStateMonitor.resolveBatteryState(
+                            BatteryDisplayState(level, pluggedIn, charging, charged, powerSave)
+                        )
+                        if (isPortraitSplitQsBattery(view)) {
+                            IosControlCenterRenderer.draw(
+                                canvas, view.width, view.height, view.resources, state,
+                                IosStatusStateMonitor.isRotationLocked()
+                            )
+                            param.result = null
+                            return
+                        }
+
+                        val wideColorWindow = (view.rootView?.layoutParams as? WindowManager.LayoutParams)
+                            ?.colorMode == ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+                        IosBatteryDrawer.draw(
+                            canvas = canvas,
+                            viewWidth = view.width,
+                            viewHeight = view.height,
+                            density = view.resources.displayMetrics.density,
+                            scale = config.getScaleFactor(),
+                            state = state,
+                            darkIntensity = darkIntensity,
+                            iconTint = iconTint,
+                            wideColorWindow = wideColorWindow
+                        )
+                        param.result = null
+                    }
+                })
+            }.onFailure { XposedBridge.log("VTIOS: $clsName hook failed: $it") }
+        }
+    }
+
+    private fun isTargetStatusIconContainer(container: View, config: HookConfig): Boolean {
+        val mergeRight = runCatching { XposedHelpers.getBooleanField(container, "mMergeContainerRight") }.getOrDefault(false)
+        if (mergeRight) return false
+
+        val splitLeft = runCatching { XposedHelpers.getBooleanField(container, "mSplitContainerLeft") }.getOrDefault(false)
+        val splitRight = runCatching { XposedHelpers.getBooleanField(container, "mSplitContainerRight") }.getOrDefault(false)
+        val splitRightExtra = runCatching { XposedHelpers.getBooleanField(container, "mSplitContainerRightExtra") }.getOrDefault(false)
+        val isTop = runCatching { XposedHelpers.getBooleanField(container, "mIsTopStatusBar") }.getOrDefault(false)
+        val isKeyguard = runCatching { XposedHelpers.getBooleanField(container, "mIsKeyguardStatusBar") }.getOrDefault(false)
+        val isPortraitSplit = container.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE &&
+            (splitLeft || splitRight || splitRightExtra)
+        return isTop || (isKeyguard && config.isSyncKeyguard()) || isPortraitSplit
+    }
+
+    private fun hookStatusIconContainer(classLoader: ClassLoader, config: HookConfig) {
+        // 从系统的图标显示策略控制可见性，避免布局预留空位或原子岛动画重新显示图标。
+        runCatching {
+            val blockableCls = XposedHelpers.findClass(CLS_BLOCKABLE_LINEAR_LAYOUT, classLoader)
+            XposedBridge.hookAllMethods(blockableCls, "shouldShowByPolicy", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isHideNonAppleIcons()) return
+                    val container = param.thisObject as? View ?: return
+                    if (isTargetStatusIconContainer(container, config)) {
+                        param.result = false
+                    }
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: BlockableLinearLayout hook failed: $it") }
+
+        runCatching {
+            val cls = XposedHelpers.findClass(CLS_STATUS_ICON_CONTAINER, classLoader)
+            XposedBridge.hookAllMethods(cls, "calculateIconTranslations", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val container = param.thisObject as? ViewGroup ?: return
+                    if (!isTargetStatusIconContainer(container, config)) return
+
+                    if (config.isEnabled() && config.isHideNonAppleIcons()) {
+                        container.alpha = 0f
+                        val res = container.resources
+                        val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
+                        for (i in 0 until container.childCount) {
+                            val child = container.getChildAt(i)
+                            if (stateTagId != 0) {
+                                val state = child.getTag(stateTagId)
+                                if (state != null) {
+                                    runCatching {
+                                        XposedHelpers.setIntField(state, "visibleState", 2)
+                                        XposedHelpers.setIntField(state, "islandAnimationStatus", 0)
+                                        XposedHelpers.callMethod(state, "setAlpha", 0f, null)
+                                    }
+                                }
+                            }
+                            child.animate().cancel()
+                            child.alpha = 0f
+                        }
+                    } else {
+                        container.alpha = 1f
+                    }
+
+                    val cluster = synchronized(containerToCluster) { containerToCluster[container]?.get() } ?: return
+                    var p = cluster.parent
+                    while (p is ViewGroup) {
+                        if (p.javaClass.name == CLS_PHONE_STATUS_BAR_VIEW || p.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW) {
+                            layoutEndGroup(p, config)
+                            break
+                        }
+                        p = p.parent
+                    }
+                }
+            })
+
+            XposedBridge.hookAllMethods(cls, "onLayout", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val container = param.thisObject as? ViewGroup ?: return
+                    if (!isTargetStatusIconContainer(container, config)) return
+                    if (config.isEnabled() && config.isHideNonAppleIcons()) {
+                        container.alpha = 0f
+                    }
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: StatusIconContainer hook failed: $it") }
+    }
+
+    private fun hookIslandAvoidance(classLoader: ClassLoader, config: HookConfig) {
+        val dispatchAvoidance: (Float, Float) -> Unit = { widthPx, avoidTxPx ->
+            if (currentIslandWidthPx != widthPx || currentIslandAvoidTxPx != avoidTxPx) {
+                currentIslandWidthPx = widthPx
+                currentIslandAvoidTxPx = avoidTxPx
+                mainHandler.post { applyIslandAvoidanceAll(config) }
+            }
+        }
+
+        runCatching {
+            val injectorCls = XposedHelpers.findClass(CLS_ISLAND_INJECTOR, classLoader)
+            XposedBridge.hookAllMethods(injectorCls, "doIslandAvoid", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val injector = param.thisObject ?: return
+                    val islandW = runCatching { XposedHelpers.getFloatField(injector, "mIslandWidth") }.getOrDefault(0f)
+                    val transW = runCatching { XposedHelpers.getFloatField(injector, "mTransIslandWidth") }.getOrDefault(0f)
+                    val avoidTx = runCatching { XposedHelpers.getFloatField(injector, "mIslandTranslationX") }.getOrDefault(0f)
+                    dispatchAvoidance(maxOf(islandW, transW), avoidTx)
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: VivoStatusBarIsLandInjector hook failed: $it") }
+
+        runCatching {
+            val policyCls = XposedHelpers.findClass(CLS_STATUS_ISLAND_POLICY, classLoader)
+            XposedBridge.hookAllMethods(policyCls, "onIslandWidthChangedListener", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val w = (param.args.getOrNull(0) as? Float) ?: return
+                    val tx = (param.args.getOrNull(1) as? Float) ?: 0f
+                    dispatchAvoidance(w, tx)
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: StatusIslandPolicy hook failed: $it") }
+
+        runCatching {
+            val blockableCls = XposedHelpers.findClass(CLS_BLOCKABLE_LINEAR_LAYOUT, classLoader)
+            XposedBridge.hookAllMethods(blockableCls, "onIslandWidthChangedListener", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val view = param.thisObject as? View ?: return
+                    if (!isTargetStatusIconContainer(view, config)) return
+                    val w = (param.args.getOrNull(0) as? Float) ?: return
+                    val tx = (param.args.getOrNull(1) as? Float) ?: 0f
+                    dispatchAvoidance(w, tx)
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: BlockableLinearLayout island hook failed: $it") }
+    }
+
+    private fun applyIslandAvoidanceAll(config: HookConfig) {
+        synchronized(trackedBars) {
+            trackedBars.removeAll { it.get() == null }
+            trackedBars.forEach { ref -> ref.get()?.let { layoutEndGroup(it, config) } }
+        }
+        synchronized(trackedClocks) {
+            trackedClocks.removeAll { it.get() == null }
+            trackedClocks.forEach { ref ->
+                ref.get()?.let { applyIslandAvoidanceForClock(it, config) }
+            }
+        }
+    }
+
+    private fun applyIslandAvoidanceForClock(clock: TextView, config: HookConfig) {
+        if (!config.isEnabled() || !config.isIosClockLayout() || !config.isHideNotificationIcons()) {
+            clock.translationX = 0f
+            setClockHiddenForIsland(clock, false)
+            return
+        }
+        val baseCenterPx = clockMinLeftPx(clock.context) + clockEarWidthPx(clock) * 0.5f
+        val ears = earsPx(clock, withIsland = true)
+        val textW = Layout.getDesiredWidth(clock.text ?: "", clock.paint)
+        // 在原子岛压缩后的左侧空间内重新居中，时间放不下时淡出。
+        clock.translationX = ((ears[0] + ears[1]) * 0.5f - baseCenterPx).coerceAtMost(0f)
+        setClockHiddenForIsland(clock, textW > ears[1] - ears[0])
+    }
+
+    /**
+     * 原子岛过宽、时钟移到最左端也放不下时才隐藏。
+     * 恢复时只处理由模块隐藏的时钟，保留系统自身的可见性控制。
+     */
+    private fun setClockHiddenForIsland(clock: TextView, hide: Boolean) {
+        if (hide) {
+            clocksHiddenForIsland[clock] = true
+            clock.alpha = 0f
+        } else if (clocksHiddenForIsland.remove(clock) != null) {
+            clock.alpha = 1f
+        }
+    }
+
+    private fun hookStatusBarContainers(classLoader: ClassLoader, config: HookConfig) {
+        val attachHook = object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val bar = param.thisObject as? ViewGroup ?: return
+                IosStatusStateMonitor.ensureStarted(bar.context, config, systemUiClassLoader)
+                synchronized(trackedBars) {
+                    if (trackedBars.none { it.get() === bar }) {
+                        trackedBars.add(WeakReference(bar))
+                    }
+                }
+                applyBarLayout(bar, config)
+            }
+        }
+
+        listOf(CLS_PHONE_STATUS_BAR_VIEW, CLS_KEYGUARD_STATUS_BAR_VIEW).forEach { clsName ->
+            runCatching {
+                val cls = XposedHelpers.findClass(clsName, classLoader)
+                XposedBridge.hookAllMethods(cls, "onFinishInflate", attachHook)
+                XposedBridge.hookAllMethods(cls, "onAttachedToWindow", attachHook)
+                XposedBridge.hookAllMethods(cls, "updateLayoutForCutout", attachHook)
+            }.onFailure { XposedBridge.log("VTIOS: $clsName hook failed: $it") }
+        }
+    }
+
+    private fun hookKeyguardCarrierLabels(classLoader: ClassLoader, config: HookConfig) {
+        runCatching {
+            val cls = XposedHelpers.findClass(CLS_KEYGUARD_CARRIER_LABEL, classLoader)
+            XposedBridge.hookAllMethods(cls, "setVisibility", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isSyncKeyguard()) return
+                    val label = param.thisObject as? TextView ?: return
+                    val slot = synchronized(trackedKeyguardCarriers) { trackedKeyguardCarriers[label] }
+                        ?: runCatching { XposedHelpers.getIntField(label, "mSlot") }.getOrNull()
+                        ?: return
+                    val sim = IosStatusStateMonitor.getCurrentNetworkState().sims.firstOrNull { it.slotIndex == slot }
+                    if (IosStatusRules.resolveKeyguardWifiCallingText(sim) != null) {
+                        val requested = (param.args.firstOrNull() as? Int) ?: return
+                        if (requested != View.VISIBLE) {
+                            param.args[0] = View.VISIBLE
+                        }
+                    }
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: KeyguardCarrierLabel hook failed: $it") }
+    }
+
+    private fun trackKeyguardCarrierLabel(label: TextView, slotIndex: Int, config: HookConfig) {
+        val newlyTracked = synchronized(trackedKeyguardCarriers) {
+            trackedKeyguardCarriers.put(label, slotIndex) == null
+        }
+        if (newlyTracked) {
+            label.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    if (updatingKeyguardCarrier) return
+                    syncKeyguardCarrierLabel(label, slotIndex, IosStatusStateMonitor.getCurrentNetworkState(), config)
+                }
+            })
+        }
+        syncKeyguardCarrierLabel(label, slotIndex, IosStatusStateMonitor.getCurrentNetworkState(), config)
+    }
+
+    private fun syncAllKeyguardCarriers(state: NetworkDisplayState, config: HookConfig) {
+        val snapshot = synchronized(trackedKeyguardCarriers) {
+            trackedKeyguardCarriers.entries.map { it.key to it.value }
+        }
+        snapshot.forEach { (label, slotIndex) ->
+            syncKeyguardCarrierLabel(label, slotIndex, state, config)
+        }
+    }
+
+    private fun syncKeyguardCarrierLabel(
+        label: TextView,
+        slotIndex: Int,
+        state: NetworkDisplayState,
+        config: HookConfig
+    ) {
+        val active = config.isEnabled() && config.isSyncKeyguard()
+        val sim = if (active) state.sims.firstOrNull { it.slotIndex == slotIndex } else null
+        val wfcText = IosStatusRules.resolveKeyguardWifiCallingText(sim)
+        if (wfcText != null) {
+            keyguardCarrierOverridden[label] = true
+            if (label.visibility != View.VISIBLE) {
+                label.visibility = View.VISIBLE
+            }
+            if (label.text?.toString() != wfcText) {
+                updatingKeyguardCarrier = true
+                try {
+                    label.text = wfcText
+                } finally {
+                    updatingKeyguardCarrier = false
+                }
+            }
+        } else if (keyguardCarrierOverridden.remove(label) == true) {
+            runCatching { XposedHelpers.callMethod(label, "updateNetworkName", false) }
+        }
+    }
+
+    private fun hookSplitQsStatusBar(classLoader: ClassLoader, config: HookConfig) {
+        val qsHook = object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val qs = param.thisObject as? ViewGroup ?: return
+                if (qs.javaClass.name != CLS_SPLIT_QS_STATUS_BAR) return
+                IosStatusStateMonitor.ensureStarted(qs.context, config, systemUiClassLoader)
+                synchronized(trackedSplitQs) {
+                    if (trackedSplitQs.none { it.get() === qs }) {
+                        trackedSplitQs.add(WeakReference(qs))
+                    }
+                }
+                applySplitQsLayout(qs, config)
+            }
+        }
+
+        runCatching {
+            val splitCls = XposedHelpers.findClass(CLS_SPLIT_QS_STATUS_BAR, classLoader)
+            XposedBridge.hookAllMethods(splitCls, "onFinishInflate", qsHook)
+            XposedBridge.hookAllMethods(splitCls, "onAttachedToWindow", qsHook)
+            XposedBridge.hookAllMethods(splitCls, "updateMobileViewsLayout", qsHook)
+            XposedBridge.hookAllMethods(splitCls, "updateLayoutForOrientationChanged", qsHook)
+        }.onFailure { XposedBridge.log("VTIOS: VivoSplitQsStatusBarContainer hook failed: $it") }
+
+        runCatching {
+            val baseCls = XposedHelpers.findClass(CLS_BASE_QS_STATUS, classLoader)
+            XposedBridge.hookAllMethods(baseCls, "updateMobileGroupLocation", qsHook)
+        }.onFailure { XposedBridge.log("VTIOS: BaseQsStatusContainer hook failed: $it") }
+    }
+
+    private fun applySplitQsLayout(qs: ViewGroup, config: HookConfig) {
+        val ctx = qs.context
+        val enabled = config.isEnabled()
+        val isLandscape = runCatching { XposedHelpers.getBooleanField(qs, "mIsLandscape") }.getOrDefault(false)
+
+        val firstLineNetwork = runCatching { XposedHelpers.getObjectField(qs, "mFirstLineNetwork") as? LinearLayout }.getOrNull()
+        val secondLineNetwork = runCatching { XposedHelpers.getObjectField(qs, "mSecondLineNetwork") as? LinearLayout }.getOrNull()
+        val extraSystemIconArea = runCatching { XposedHelpers.getObjectField(qs, "mExtraSystemIconArea") as? LinearLayout }.getOrNull()
+        val rightExcludeBattery = runCatching { XposedHelpers.getObjectField(qs, "mRightSystemIconsExcludeBattery") as? LinearLayout }.getOrNull()
+        val batteryMeter = runCatching { XposedHelpers.getObjectField(qs, "mBatteryMeterView") as? View }.getOrNull()
+        val leftIcons = runCatching { XposedHelpers.getObjectField(qs, "leftStatusIconContainer") as? View }.getOrNull()
+        val rightIcons = runCatching { XposedHelpers.getObjectField(qs, "rightStatusIconContainer") as? View }.getOrNull()
+        val rightExtraIcons = runCatching { XposedHelpers.getObjectField(qs, "rightExtraStatusIconContainer") as? View }.getOrNull()
+        val mobile1 = runCatching { XposedHelpers.getObjectField(qs, "mMobileGroup1") as? View }.getOrNull()
+        val mobile2 = runCatching { XposedHelpers.getObjectField(qs, "mMobileGroup2") as? View }.getOrNull()
+        val mobile3 = runCatching { XposedHelpers.getObjectField(qs, "mMobileGroup3") as? View }.getOrNull()
+
+        // 双行控制中心顶部仅适用于竖屏。横屏或关闭功能时恢复系统布局。
+        if (!enabled || isLandscape) {
+            firstLineNetwork?.findViewWithTag<View>(TAG_QS_HEADER)?.let { header ->
+                header.visibility = View.GONE
+                header.translationX = 0f
+            }
+            listOfNotNull(mobile1, mobile2, mobile3, leftIcons, rightIcons, rightExtraIcons, secondLineNetwork, extraSystemIconArea)
+                .forEach { v ->
+                    v.visibility = View.VISIBLE
+                    v.alpha = 1f
+                }
+            return
+        }
+
+        // 竖屏时信号和 Wi-Fi 在左侧双卡区域，旋转锁、百分比和电池在右侧。
+        listOfNotNull(mobile1, mobile2, mobile3).forEach { it.visibility = View.GONE }
+        listOfNotNull(leftIcons, rightIcons, rightExtraIcons).forEach {
+            it.visibility = View.GONE
+            it.alpha = 0f
+        }
+        // 保持第二行容器可见，避免隐私提示的布局锚点移动。
+        secondLineNetwork?.visibility = View.INVISIBLE
+        extraSystemIconArea?.visibility = View.INVISIBLE
+
+        if (batteryMeter != null) {
+            runCatching {
+                (XposedHelpers.getObjectField(batteryMeter, "mBatteryPercentView") as? TextView)?.visibility = View.GONE
+            }
+        }
+
+        if (firstLineNetwork != null) {
+            var header = firstLineNetwork.findViewWithTag<IosControlCenterHeaderView>(TAG_QS_HEADER)
+            firstLineNetwork.visibility = View.VISIBLE
+            firstLineNetwork.alpha = 1f
+            if (header == null) {
+                header = IosControlCenterHeaderView(ctx).apply { tag = TAG_QS_HEADER }
+                firstLineNetwork.addView(
+                    header,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
+            header.visibility = View.VISIBLE
+            // 将第二张卡绘制在首行与隐私提示之间的原生留白中。
+            var p: Any? = firstLineNetwork
+            while (p is ViewGroup) {
+                p.clipChildren = false
+                if (p === qs) break
+                p = p.parent
+            }
+            header.syncHorizontalOffset()
+            // 图标容器每次重新布局都校正水平位置，尤其是横屏切回竖屏时。
+            val iconContainer = runCatching { XposedHelpers.getObjectField(qs, "mIconContainer") as? View }.getOrNull()
+            if (iconContainer != null && trackedQsIconContainers.put(iconContainer, true) == null) {
+                iconContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    firstLineNetwork.findViewWithTag<IosControlCenterHeaderView>(TAG_QS_HEADER)
+                        ?.takeIf { it.visibility == View.VISIBLE }
+                        ?.syncHorizontalOffset()
+                }
+            }
+            IosStatusStateMonitor.registerNetworkView(header)
+        }
+    }
+
+    private fun applyBarLayout(bar: ViewGroup, config: HookConfig) {
+        val ctx = bar.context
+        val pkg = ctx.packageName
+        val res = bar.resources
+        val isKeyguard = bar.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW
+
+        if (isKeyguard && !config.isSyncKeyguard()) return
+        val enabled = config.isEnabled()
+
+        // 将网络图标组插入 system_icons 容器的电池前方，并在刷新时更新。
+        val systemIconsId = res.getIdentifier("system_icons", "id", pkg)
+        val batteryId = res.getIdentifier("battery", "id", pkg)
+        val statusIconsId = res.getIdentifier("statusIcons", "id", pkg)
+
+        val systemIcons = if (systemIconsId != 0) bar.findViewById<LinearLayout>(systemIconsId) else null
+        val batteryView = if (batteryId != 0) bar.findViewById<View>(batteryId) else null
+        val statusIcons = if (statusIconsId != 0) bar.findViewById<View>(statusIconsId) else null
+
+        if (systemIcons != null && batteryView != null) {
+            var cluster = systemIcons.findViewWithTag<IosNetworkClusterView>(TAG_CLUSTER)
+            if (enabled) {
+                if (cluster == null) {
+                    cluster = IosNetworkClusterView(ctx).apply {
+                        tag = TAG_CLUSTER
+                    }
+                    val batIndex = systemIcons.indexOfChild(batteryView).coerceAtLeast(0)
+                    val lp = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    ).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        marginEnd = 0
+                    }
+                    systemIcons.addView(cluster, batIndex, lp)
+                } else {
+                    (cluster.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                        val wantMargin = 0
+                        if (lp.marginEnd != wantMargin) {
+                            lp.marginEnd = wantMargin
+                            cluster.layoutParams = lp
+                        }
+                    }
+                    cluster.visibility = View.VISIBLE
+                }
+
+                synchronized(clusterIsTopBar) {
+                    clusterIsTopBar[cluster] = true
+                }
+                cluster.updateStyle(
+                    scaleFactor = config.getScaleFactor(),
+                    dualSimStackedEnabled = config.isDualSimStacked()
+                )
+                cluster.onLayoutBoundsChanged = {
+                    layoutEndGroup(bar, config)
+                }
+                synchronized(trackedClusters) {
+                    if (trackedClusters.none { it.get() === cluster }) {
+                        trackedClusters.add(WeakReference(cluster))
+                    }
+                }
+                IosStatusStateMonitor.registerNetworkView(cluster)
+
+                val intensity = runCatching { XposedHelpers.getFloatField(batteryView, "mDarkIntensity") }.getOrDefault(0f)
+                val rawTint = runCatching { XposedHelpers.getIntField(batteryView, "mIconTint") }.getOrDefault(-1)
+                cluster.updateDarkTint(intensity, resolveAreaTint(batteryView, rawTint))
+
+                synchronized(batteryToCluster) {
+                    batteryToCluster[batteryView] = WeakReference(cluster)
+                }
+                if (statusIcons != null) {
+                    synchronized(containerToCluster) {
+                        containerToCluster[statusIcons] = WeakReference(cluster)
+                    }
+                    statusIcons.alpha = if (config.isHideNonAppleIcons()) 0f else 1f
+                    statusIcons.requestLayout()
+                }
+            } else {
+                cluster?.visibility = View.GONE
+                cluster?.translationX = 0f
+                batteryView.translationX = 0f
+                statusIcons?.alpha = 1f
+            }
+        }
+
+        // 系统状态栏已有 20 dp 外侧留白，避免在左右两端重复添加。
+        val sbContentsId = resolveSbContentsId(res, pkg)
+        val sbContents = if (sbContentsId != 0) bar.findViewById<View>(sbContentsId) else null
+        if (sbContents != null && enabled) {
+            val targetPadDp = if (isKeyguard) 22 else 2
+            val padPx = dpToPx(ctx, targetPadDp.toFloat())
+            // 顶部和锁屏状态栏的右侧留白统一由 layoutEndGroup 计算。
+            sbContents.setPaddingRelative(
+                padPx,
+                sbContents.paddingTop,
+                sbContents.paddingEnd,
+                sbContents.paddingBottom
+            )
+            if (systemIcons != null) {
+                if (trackedEndLayoutListeners.put(systemIcons, true) == null) {
+                    systemIcons.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                        layoutEndGroup(bar, config)
+                    }
+                }
+                if (trackedEndLayoutListeners.put(bar, true) == null) {
+                    bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                        layoutEndGroup(bar, config)
+                    }
+                }
+                systemIcons.post { layoutEndGroup(bar, config) }
+            }
+        }
+
+        // 清理左侧图标并居中时钟。
+        if (!isKeyguard) {
+            val notifAreaId = res.getIdentifier("notification_icon_area", "id", pkg)
+            val notifIconsId = res.getIdentifier("notificationIcons", "id", pkg)
+            val startNotifChipId = res.getIdentifier("start_side_notif_and_chip_container", "id", pkg)
+            val notifArea = if (notifAreaId != 0) bar.findViewById<View>(notifAreaId) else null
+            val notifIcons = if (notifIconsId != 0) bar.findViewById<View>(notifIconsId) else null
+            val startNotifChip = if (startNotifChipId != 0) bar.findViewById<ViewGroup>(startNotifChipId) else null
+            val hideNotifs = enabled && config.isHideNotificationIcons()
+            notifArea?.visibility = if (hideNotifs) View.GONE else View.VISIBLE
+            notifIcons?.visibility = if (hideNotifs) View.GONE else View.VISIBLE
+            if (startNotifChip != null) {
+                if (hideNotifs) {
+                    val hasOtherVisibleChild = (0 until startNotifChip.childCount).any { idx ->
+                        val child = startNotifChip.getChildAt(idx)
+                        child.id != notifAreaId && child.visibility == View.VISIBLE && child.width > 0
+                    }
+                    startNotifChip.visibility = if (hasOtherVisibleChild) View.VISIBLE else View.GONE
+                } else {
+                    startNotifChip.visibility = View.VISIBLE
+                }
+            }
+
+            val clockId = res.getIdentifier("clock", "id", pkg)
+            val clock = if (clockId != 0) bar.findViewById<TextView>(clockId) else null
+            if (clock != null) {
+                synchronized(trackedClocks) {
+                    if (trackedClocks.none { it.get() === clock }) {
+                        trackedClocks.add(WeakReference(clock))
+                    }
+                }
+                styleClockView(clock, config)
+            }
+        } else {
+            val kgLeftIconsId = res.getIdentifier("vivo_keyguard_left_status_icons", "id", pkg)
+            if (kgLeftIconsId != 0) {
+                bar.findViewById<View>(kgLeftIconsId)?.visibility =
+                    if (enabled && config.isHideNotificationIcons()) View.GONE else View.VISIBLE
+            }
+            val carrier1Id = res.getIdentifier("keyguard_carrier_text1", "id", pkg)
+            val carrier2Id = res.getIdentifier("keyguard_carrier_text2", "id", pkg)
+            if (carrier1Id != 0) {
+                bar.findViewById<TextView>(carrier1Id)?.let { trackKeyguardCarrierLabel(it, 0, config) }
+            }
+            if (carrier2Id != 0) {
+                bar.findViewById<TextView>(carrier2Id)?.let { trackKeyguardCarrierLabel(it, 1, config) }
+            }
+            val carrierId = res.getIdentifier("keyguard_carrier_text", "id", pkg)
+            val carrier = if (carrierId != 0) bar.findViewById<TextView>(carrierId) else null
+            if (carrier != null && enabled && config.isIosClockLayout()) {
+                carrier.typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+                carrier.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f * config.getScaleFactor())
+                carrier.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                (carrier.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                    if (mlp.marginStart != 0) {
+                        mlp.marginStart = 0
+                        carrier.layoutParams = mlp
+                    }
+                }
+            }
+        }
+    }
+
+    private fun styleClockView(clock: TextView, config: HookConfig) {
+        if (!config.isEnabled() || !config.isIosClockLayout()) return
+        val ctx = clock.context
+        val res = clock.resources
+        val pkg = ctx.packageName
+
+        // 保留当前系统字体，使用 650 字重和等宽数字。
+        clock.typeface = Typeface.create(Typeface.DEFAULT, 650, false)
+        clock.fontFeatureSettings = "tnum"
+        clock.letterSpacing = -0.01f
+        clock.includeFontPadding = false
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, config.getClockSizeDp() * config.getScaleFactor())
+        clock.gravity = Gravity.CENTER
+
+        val currentText = clock.text
+        if (!currentText.isNullOrEmpty()) {
+            val desiredKind = desiredAccessoryKind(config)
+            val existingAccessories = if (currentText is Spanned) {
+                currentText.getSpans(0, currentText.length, IosStatusAccessorySpan::class.java)
+            } else {
+                emptyArray()
+            }
+            val accessoryMatches = when (desiredKind) {
+                null -> existingAccessories.isEmpty()
+                else -> existingAccessories.size == 1 && existingAccessories[0].kind == desiredKind
+            }
+            val rawTime = stripAccessoryPlaceholders(currentText)
+            val formatted = formatIosClockSpannable(rawTime)
+            val hasColonSpan = currentText is Spanned &&
+                currentText.getSpans(0, currentText.length, ColonCenterSpan::class.java).isNotEmpty()
+            val needsColonSpan = formatted.indexOf(':') >= 0 && !hasColonSpan
+            if (formatted.toString() != rawTime.toString() || needsColonSpan || !accessoryMatches) {
+                clock.text = appendStatusAccessories(formatted, clock, config)
+            }
+        }
+
+        // 以虚拟岛左侧可用区域的中心定位时间。
+        if (config.isHideNotificationIcons()) {
+            val virtualEarWidthPx = clockEarWidthPx(clock)
+            val lp = clock.layoutParams
+            if (lp != null && lp.width != virtualEarWidthPx) {
+                lp.width = virtualEarWidthPx
+                clock.layoutParams = lp
+            }
+            clock.setPaddingRelative(0, 0, 0, 0)
+
+            val exceptCapsuleId = res.getIdentifier("status_bar_start_side_except_capsule", "id", pkg)
+            val exceptHeadsUpId = res.getIdentifier("status_bar_start_side_except_heads_up", "id", pkg)
+            var p = clock.parent
+            while (p is View) {
+                if (p.id == exceptCapsuleId || p.id == exceptHeadsUpId) {
+                    val plp = p.layoutParams
+                    if (plp != null && plp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                        plp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                        p.layoutParams = plp
+                    }
+                }
+                if (p.id == exceptHeadsUpId) break
+                p = p.parent
+            }
+        }
+        applyIslandAvoidanceForClock(clock, config)
+    }
+
+    private fun formatIosClockSpannable(raw: CharSequence): CharSequence {
+        val normalized = IosStatusRules.formatIosClockText(raw)
+        if (!normalized.contains(':')) return normalized
+        val ssb = SpannableStringBuilder(normalized)
+        for (i in ssb.indices) {
+            if (ssb[i] == ':') {
+                ssb.setSpan(ColonCenterSpan(), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return ssb
+    }
+
+    private fun desiredAccessoryKind(config: HookConfig): IosStatusAccessorySpan.Kind? {
+        if (!config.isShowStatusAccessories()) return null
+        return when (IosStatusRules.resolveLeadingAccessory(IosStatusStateMonitor.getCurrentNetworkState())) {
+            LeadingAccessory.FOCUS -> IosStatusAccessorySpan.Kind.FOCUS
+            LeadingAccessory.SILENT -> IosStatusAccessorySpan.Kind.SILENT
+            LeadingAccessory.NONE -> null
+        }
+    }
+
+    private fun stripAccessoryPlaceholders(text: CharSequence): CharSequence {
+        if (text.indexOf('\uFFFC') < 0) return text
+        val sb = StringBuilder(text.length)
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch != '\uFFFC') sb.append(ch)
+        }
+        return sb.toString()
+    }
+
+    /**
+     * 时间旁预留一个图标位，专注优先于静音。
+     * 图标宽 13 pt，与数字墨迹相距约 4.7 pt，两者整体居中。
+     */
+    private fun appendStatusAccessories(time: CharSequence, clock: View, config: HookConfig): CharSequence {
+        val kind = desiredAccessoryKind(config) ?: return time
+        val dm = clock.resources.displayMetrics
+        val pt = minOf(dm.widthPixels, dm.heightPixels) / 402f
+        val ssb = SpannableStringBuilder(time)
+        val at = ssb.length
+        ssb.append('\uFFFC')
+        ssb.setSpan(IosStatusAccessorySpan(kind, 3.8f * pt, 13.0f * pt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return ssb
+    }
+
+    private class ColonCenterSpan : MetricAffectingSpan() {
+        override fun updateDrawState(tp: TextPaint) {
+            tp.baselineShift -= (tp.textSize * 0.065f).roundToInt()
+        }
+
+        override fun updateMeasureState(tp: TextPaint) {
+            tp.baselineShift -= (tp.textSize * 0.065f).roundToInt()
+        }
+    }
+
+    private fun hookClock(classLoader: ClassLoader, config: HookConfig) {
+        runCatching {
+            val cls = XposedHelpers.findClass(CLS_CLOCK, classLoader)
+            val reassert = object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val clock = param.thisObject as? TextView ?: return
+                    val id = runCatching { XposedHelpers.getObjectField(clock, "mIconManagerID") as? String }.getOrNull()
+                    if (id == "Top_Status_Bar") {
+                        styleClockView(clock, config)
+                    }
+                }
+            }
+            XposedBridge.hookAllMethods(cls, "updateClock", reassert)
+            // 系统的时钟深色回调会添加约 80% 的着色，这里让时间和图标同为纯黑或纯白。
+            XposedBridge.hookAllMethods(cls, "onDarkChanged", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isIosClockLayout()) return
+                    val clock = param.thisObject as? TextView ?: return
+                    val id = runCatching { XposedHelpers.getObjectField(clock, "mIconManagerID") as? String }.getOrNull()
+                    if (id != "Top_Status_Bar") return
+                    val darkIntensity = (param.args.getOrNull(1) as? Float) ?: 0f
+                    clock.setTextColor(IosBatteryDrawer.resolveFgColor(darkIntensity, clock.currentTextColor))
+                }
+            })
+            XposedBridge.hookAllMethods(cls, "onConfigurationChanged", reassert)
+            XposedBridge.hookAllMethods(cls, "getSmallTime", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isIosClockLayout()) return
+                    val clock = param.thisObject as? TextView ?: return
+                    val id = runCatching { XposedHelpers.getObjectField(clock, "mIconManagerID") as? String }.getOrNull()
+                    if (id != "Top_Status_Bar") return
+                    val res = param.result as? CharSequence ?: return
+                    param.result = appendStatusAccessories(formatIosClockSpannable(res), clock, config)
+                }
+            })
+        }.onFailure { XposedBridge.log("VTIOS: Clock hook failed: $it") }
+    }
+
+    private fun hookNotificationIconContainer(classLoader: ClassLoader, config: HookConfig) {
+        runCatching {
+            val cls = XposedHelpers.findClass(CLS_NOTIFICATION_ICON_CONTAINER, classLoader)
+            // 按方法实际声明的类挂接，通知图标容器没有重写 View.setVisibility。
+            val hideHook = object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled() || !config.isHideNotificationIcons()) return
+                    val view = param.thisObject as? View ?: return
+                    if (isInsidePhoneStatusBar(view) && view.visibility != View.GONE) {
+                        view.visibility = View.GONE
+                    }
+                }
+            }
+            XposedBridge.hookAllMethods(cls, "updateState", hideHook)
+            XposedBridge.hookAllMethods(cls, "onLayout", hideHook)
+        }.onFailure { XposedBridge.log("VTIOS: NotificationIconContainer hook failed: $it") }
+    }
+
+    private fun isInsidePhoneStatusBar(view: View): Boolean {
+        var p = view.parent
+        while (p is View) {
+            if (p.javaClass.name == CLS_PHONE_STATUS_BAR_VIEW) return true
+            p = p.parent
+        }
+        return false
+    }
+
+    private fun resolveAreaTint(view: View, fallbackTint: Int): Int {
+        val textColor = runCatching { XposedHelpers.getIntField(view, "mTextColor") }.getOrDefault(0)
+        return if (Color.alpha(textColor) >= 16) textColor else fallbackTint
+    }
+
+    private fun dpToPx(context: Context, dp: Float): Int =
+        (dp * context.resources.displayMetrics.density).roundToInt()
+
+    private fun isPortraitSplitQsBattery(view: View): Boolean {
+        if (view.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return false
+        var p: Any? = view
+        while (p is View) {
+            if (p.javaClass.name == CLS_SPLIT_QS_STATUS_BAR) return true
+            p = p.parent
+        }
+        return false
+    }
+
+    private fun batteryWidthPx(view: View, density: Float, scale: Float): Int =
+        if (isPortraitSplitQsBattery(view)) {
+            IosControlCenterRenderer.groupWidthPx(view.resources)
+        } else {
+            IosBatteryDrawer.measureWidthPx(density, scale)
+        }
+
+    private fun clockMinLeftPx(context: Context): Int = dpToPx(context, 22f)
+
+    /** 按原子岛收起时的左侧可用区域中心计算时钟框宽度。 */
+    private fun clockEarWidthPx(clock: View): Int {
+        val ears = earsPx(clock, withIsland = false)
+        val centerPx = (ears[0] + ears[1]) * 0.5f
+        return (2f * (centerPx - clockMinLeftPx(clock.context))).roundToInt().coerceAtLeast(0)
+    }
+
+    /** 按屏幕挖孔和当前原子岛宽度为状态栏两侧留出空间。 */
+    private fun earsPx(view: View, withIsland: Boolean): FloatArray {
+        val dm = view.resources.displayMetrics
+        val w = dm.widthPixels
+        val isPortrait = dm.heightPixels >= dm.widthPixels
+        val displayCutout = view.rootWindowInsets?.displayCutout
+        val cut = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            displayCutout?.boundingRectTop
+        } else {
+            displayCutout?.boundingRects?.firstOrNull { it.top == 0 }
+        }
+        val hasCut = cut != null && !cut.isEmpty
+        return IosStatusRules.iosEarsPx(
+            screenWidthPx = w,
+            cutoutLeftPx = if (hasCut) cut!!.left.toFloat() else w * 0.5f,
+            cutoutRightPx = if (hasCut) cut!!.right.toFloat() else w * 0.5f,
+            islandWidthPx = if (withIsland) currentIslandWidthPx else 0f,
+            islandTranslationXPx = if (withIsland) currentIslandAvoidTxPx else 0f,
+            useVirtualIsland = isPortrait,
+            baseWidthPx = minOf(dm.widthPixels, dm.heightPixels)
+        )
+    }
+
+    private fun resolveSbContentsId(res: android.content.res.Resources, pkg: String): Int {
+        if (cachedSbContentsId == 0) cachedSbContentsId = res.getIdentifier("status_bar_contents", "id", pkg)
+        return cachedSbContentsId
+    }
+
+    private fun resolveSystemIconsId(res: android.content.res.Resources, pkg: String): Int {
+        if (cachedSystemIconsId == 0) cachedSystemIconsId = res.getIdentifier("system_icons", "id", pkg)
+        return cachedSystemIconsId
+    }
+
+    private fun resolveBatteryId(res: android.content.res.Resources, pkg: String): Int {
+        if (cachedBatteryId == 0) cachedBatteryId = res.getIdentifier("battery", "id", pkg)
+        return cachedBatteryId
+    }
+
+    /**
+     * 依据可用区域和实际绘制宽度布置网络图标组与电池。
+     * 父容器动画可能同时平移 200 px 和缩小至 0.6 倍，所以不读取屏幕动画坐标。
+     * 原子岛展开时逐步释放网络区，最窄时电池停靠在距右侧 18 pt 处。
+     */
+    private fun layoutEndGroup(bar: ViewGroup, config: HookConfig) {
+        if (!config.isEnabled()) return
+        val isKeyguard = bar.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW
+        if (isKeyguard && !config.isSyncKeyguard()) return
+        if (bar.width <= 0) return
+
+        val res = bar.resources
+        val pkg = bar.context.packageName
+        val sbId = resolveSbContentsId(res, pkg)
+        val iconsId = resolveSystemIconsId(res, pkg)
+        val batId = resolveBatteryId(res, pkg)
+        if (sbId == 0 || iconsId == 0 || batId == 0) return
+
+        val sbContents = bar.findViewById<View>(sbId) ?: return
+        val systemIcons = bar.findViewById<ViewGroup>(iconsId) ?: return
+        val batteryView = systemIcons.findViewById<View>(batId) ?: return
+        val batteryW = batteryView.width.toFloat()
+        if (batteryW <= 0f) return
+
+        val cluster = systemIcons.findViewWithTag<IosNetworkClusterView>(TAG_CLUSTER)
+        val isTopBar = cluster == null || (synchronized(clusterIsTopBar) { clusterIsTopBar[cluster] } ?: true)
+        val islandActive = isTopBar && currentIslandWidthPx > 0f
+        val dm = res.displayMetrics
+        val isPortrait = dm.heightPixels >= dm.widthPixels
+        val ears = earsPx(sbContents, withIsland = islandActive)
+        val barRight = (bar.width - bar.paddingEnd).toFloat()
+        val maxExtraShift = if (!isKeyguard && islandActive) (ears[3] - barRight).coerceAtLeast(0f) else 0f
+
+        val clusterBudgetPx = if (islandActive) {
+            (minOf(ears[3], barRight + maxExtraShift) - ears[2] - batteryW).roundToInt().coerceAtLeast(0)
+        } else {
+            Int.MAX_VALUE
+        }
+        cluster?.updateMaxAllowedWidth(clusterBudgetPx)
+        val drawnClusterW = if (cluster != null && cluster.visibility == View.VISIBLE) {
+            cluster.resolveDrawnWidthPx(clusterBudgetPx)
+        } else {
+            0f
+        }
+        val fullClusterW = if (cluster != null && cluster.visibility == View.VISIBLE) {
+            cluster.resolveDrawnWidthPx(Int.MAX_VALUE)
+        } else {
+            0f
+        }
+
+        // 横屏中央没有岛时按右侧 18 pt 留白定位，避免在半屏宽的可用区中居中。
+        val earStart = if (isPortrait || islandActive) ears[2] else (ears[3] - (drawnClusterW + batteryW)).coerceAtLeast(ears[2])
+        val placement = IosStatusRules.resolveTrailingGroupPlacement(
+            earStartPx = earStart,
+            earEndPx = ears[3],
+            barRightPx = barRight,
+            batteryWidthPx = batteryW,
+            drawnClusterWidthPx = drawnClusterW,
+            fullClusterWidthPx = fullClusterW,
+            maxExtraRightShiftPx = maxExtraShift
+        )
+
+        if (sbContents.paddingEnd != placement.paddingEndPx) {
+            sbContents.setPaddingRelative(
+                sbContents.paddingStart,
+                sbContents.paddingTop,
+                placement.paddingEndPx,
+                sbContents.paddingBottom
+            )
+        }
+
+        val shiftX = placement.extraBatteryShiftPx
+        if (shiftX > 0f) {
+            var p: Any? = systemIcons
+            while (p is ViewGroup) {
+                if (p.clipChildren) p.clipChildren = false
+                if (p.clipToPadding) p.clipToPadding = false
+                if (p === bar) break
+                p = p.parent
+            }
+        }
+        if (kotlin.math.abs(batteryView.translationX - shiftX) >= 0.5f) {
+            batteryView.translationX = shiftX
+        }
+        if (cluster != null && kotlin.math.abs(cluster.translationX - shiftX) >= 0.5f) {
+            cluster.translationX = shiftX
+        }
+    }
+}

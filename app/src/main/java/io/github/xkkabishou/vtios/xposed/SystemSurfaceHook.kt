@@ -1,0 +1,53 @@
+package io.github.xkkabishou.vtios.xposed
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+import io.github.xkkabishou.vtios.BuildConfig
+import io.github.xkkabishou.vtios.config.SurfaceOptions
+import io.github.xkkabishou.vtios.model.DisplayCorners
+import io.github.xkkabishou.vtios.xposed.surface.ControlCenterHook
+import io.github.xkkabishou.vtios.xposed.surface.CornerHook
+import io.github.xkkabishou.vtios.xposed.surface.VolumeHook
+import io.github.xkkabishou.vtios.xposed.surface.installPart
+import java.util.WeakHashMap
+
+/** 仅在系统界面主进程工作。原子岛进程既不需要注入，也不需要改变它的通知策略。 */
+internal object SystemSurfaceHook {
+    private const val FACTORY = "com.android.systemui.shared.plugins.PluginInstance\$PluginFactory"
+    private val loaders = WeakHashMap<ClassLoader, Boolean>()
+    private var installed = false
+
+    @Synchronized
+    fun install(host: ClassLoader, options: SurfaceOptions) {
+        if (installed) return
+        val factory = XposedHelpers.findClassIfExists(FACTORY, host) ?: run {
+            XposedBridge.log("VTIOS 未找到系统插件工厂")
+            return
+        }
+        installed = true
+        XposedBridge.log("VTIOS " + BuildConfig.VERSION_NAME + " 系统界面启动，音量=" +
+            options.iosVolume + "，圆角=" + options.unifiedCorners + "，控制中心=" + options.iosControlCenter)
+        if (!options.needsPlugin) return
+
+        // 在插件第一次创建对象前接入，保证控制中心和音量面板首次读取的尺寸就一致。
+        XposedHelpers.findAndHookMethod(factory, "createClassLoader", object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val plugin = param.result as? ClassLoader ?: return
+                val app = XposedHelpers.getObjectField(param.thisObject, "pluginAppInfo") as ApplicationInfo
+                if (app.packageName != "com.vivo.systemuiplugin") return
+                synchronized(loaders) { if (loaders.put(plugin, true) != null) return }
+                val context = XposedHelpers.getObjectField(param.thisObject, "hostContext") as Context
+                if (options.unifiedCorners) installPart("控制中心和音量圆角") {
+                    CornerHook.installPlugin(plugin, DisplayCorners.read(context))
+                }
+                if (options.iosControlCenter) installPart("独立控制中心") {
+                    ControlCenterHook(plugin, options.unifiedCorners).install()
+                }
+                if (options.iosVolume) installPart("音量面板") { VolumeHook(plugin).install() }
+            }
+        })
+    }
+}

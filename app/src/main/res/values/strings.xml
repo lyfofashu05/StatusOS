@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VTIOS</string>
+    <string name="qs_tile_wifi_calling">Wi-Fi 通话</string>
+    <string name="xposed_description">为 OriginOS 7 提供 iOS 风格的状态栏、控制中心、音量面板、统一圆角和视频亮度续接，保留 Wi-Fi 通话磁贴。</string>
+    <string name="settings_brightness">显示与亮度</string>
+    <string name="settings_video_brightness">视频亮度自动续接</string>
+    <string name="video_brightness_description">退出视频时保留滑动调节的亮度。锁屏或手动调节系统亮度后结束续接。首次使用需勾选并重新加载系统框架，无需勾选播放器。</string>
+    <string name="settings_appearance">系统外观</string>
+    <string name="settings_bar">iOS 状态栏</string>
+    <string name="settings_control_center">iOS 控制中心</string>
+    <string name="settings_volume">iOS 音量面板</string>
+    <string name="settings_corners">跟随屏幕圆角</string>
+    <string name="settings_description">屏幕四角 %1$d px（%2$.1f dp）。大面板跟随屏幕，卡片向内收，桌面图标按比例缩放。</string>
+    <string name="corners_disabled">各界面使用系统原有的圆角。</string>
+    <string name="corners_unavailable">无法读取一致的屏幕四角，保留系统原有轮廓。</string>
+    <string name="settings_details">状态栏细节</string>
+    <string name="settings_notifications">隐藏通知图标</string>
+    <string name="settings_center_clock">左侧时钟居中加粗</string>
+    <string name="settings_dual">双卡信号堆叠</string>
+    <string name="settings_capsule">胶囊电池与内嵌电量</string>
+    <string name="settings_keyguard">同步锁屏状态栏</string>
+    <string name="settings_other">隐藏其他系统图标</string>
+    <string name="settings_accessories">静音与专注模式图标</string>
+    <string name="settings_scale">图标缩放比例</string>
+    <string name="settings_clock">时钟字号</string>
+    <string name="settings_restart">应用外观并重启界面</string>
+    <string name="settings_restart_description">将重启系统界面和桌面，并关闭系统设置。需要 Root，手机可能锁屏。</string>
+    <string name="icon_size">图标大小　%1$d%%</string>
+    <string name="clock_size">时钟字号　%1$.1f dp</string>
+</resources>

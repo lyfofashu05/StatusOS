@@ -1,0 +1,22 @@
+VTIOS 由 xkkabishou 发布，项目代码采用 GNU 通用公共许可证第 3 版（GPL-3.0-only）。
+源码与对应版本的构建说明见 https://github.com/xkkabishou/VTIOS
+许可证全文见 https://github.com/xkkabishou/VTIOS/blob/main/LICENSE
+
+本应用使用以下开源组件。各组件保留原作者的版权与许可，Apache 许可证第 2 版全文随包附于 Apache-2.0.txt。
+
+AndroidX 与 Android 数据绑定库（Android 开源项目）
+https://android.googlesource.com/platform/frameworks/support/
+
+Material Components for Android（Google）
+https://github.com/material-components/material-components-android
+
+Kotlin 标准库、Kotlin 协程与 JetBrains 注解（JetBrains 及贡献者）
+https://github.com/JetBrains/kotlin
+https://github.com/Kotlin/kotlinx.coroutines
+https://github.com/JetBrains/java-annotations
+
+Guava 的 ListenableFuture 接口与 Error Prone 注解（Google 及贡献者）
+https://github.com/google/guava
+https://github.com/google/error-prone
+
+Xposed API 仅供编译时引用，运行时由用户选择的框架提供。
