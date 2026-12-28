@@ -132,6 +132,17 @@ object SystemUiIosBarHook {
                     ref.get()?.let { clock -> runCatching { XposedHelpers.callMethod(clock, "updateClock") } }
                 }
             }
+            val containers = synchronized(containerToCluster) {
+                containerToCluster.keys.filterIsInstance<ViewGroup>()
+            }
+            containers.forEach { c ->
+                c.post {
+                    if (isTargetStatusIconContainer(c, config)) {
+                        applyStockIconVisibility(c, config)
+                        c.requestLayout()
+                    }
+                }
+            }
         }
         IosStatusStateMonitor.onNetworkStateChanged = { state ->
             syncAllKeyguardCarriers(state, config)
@@ -462,7 +473,26 @@ object SystemUiIosBarHook {
         return false
     }
 
-    private fun hideIconChild(child: View, stateTagId: Int) {
+    private fun isRingerIconSlot(child: View): Boolean {
+        val slot = (
+            runCatching { XposedHelpers.getObjectField(child, "mSlot") as? String }.getOrNull()
+                ?: runCatching { XposedHelpers.callMethod(child, "getSlot") as? String }.getOrNull()
+                ?: ""
+            ).lowercase()
+        return slot == "mute" || slot == "volume" || slot == "vibrate" || slot == "silent" || slot == "ringer"
+    }
+
+    private fun isStockRingerIconActive(child: View): Boolean {
+        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull()
+        if (iconObj != null) {
+            val iconVisible = runCatching { XposedHelpers.getBooleanField(iconObj, "visible") }.getOrNull()
+            if (iconVisible != null) return iconVisible
+        }
+        val state = IosStatusStateMonitor.getCurrentNetworkState()
+        return state.silentOn || state.vibrateOn
+    }
+
+    private fun hideIconChild(child: View, stateTagId: Int, collapse: Boolean = false): Boolean {
         if (stateTagId != 0) {
             val state = child.getTag(stateTagId)
             if (state != null) {
@@ -474,10 +504,15 @@ object SystemUiIosBarHook {
             }
         }
         child.animate().cancel()
-        child.alpha = 0f
+        if (child.alpha != 0f) child.alpha = 0f
+        if (collapse && child.visibility != View.GONE) {
+            child.visibility = View.GONE
+            return true
+        }
+        return false
     }
 
-    private fun restoreIconChild(child: View, stateTagId: Int) {
+    private fun restoreIconChild(child: View, stateTagId: Int): Boolean {
         if (stateTagId != 0) {
             val state = child.getTag(stateTagId)
             if (state != null) {
@@ -487,7 +522,13 @@ object SystemUiIosBarHook {
                 }
             }
         }
-        child.alpha = 1f
+        var changed = false
+        if (child.visibility == View.GONE) {
+            child.visibility = View.VISIBLE
+            changed = true
+        }
+        if (child.alpha != 1f) child.alpha = 1f
+        return changed
     }
 
     private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
@@ -496,31 +537,42 @@ object SystemUiIosBarHook {
 
         if (!config.isEnabled()) {
             container.alpha = 1f
+            var changed = false
             for (i in 0 until container.childCount) {
                 val child = container.getChildAt(i)
                 if (hiddenStockIcons.remove(child) != null) {
-                    restoreIconChild(child, stateTagId)
+                    if (restoreIconChild(child, stateTagId)) changed = true
                 }
             }
+            if (changed) container.requestLayout()
         } else if (isSplitQsIconContainer(container)) {
             container.alpha = 0f
             for (i in 0 until container.childCount) {
                 val child = container.getChildAt(i)
                 hiddenStockIcons[child] = true
-                hideIconChild(child, stateTagId)
+                hideIconChild(child, stateTagId, collapse = false)
             }
         } else {
             // Keep all non-replaced stock icons (BT, headset, hotspot, rotate, vibrate, silent, alarm, etc.).
             container.alpha = 1f
+            var changed = false
             for (i in 0 until container.childCount) {
                 val child = container.getChildAt(i)
                 if (shouldHideStockSlot(child, config)) {
                     hiddenStockIcons[child] = true
-                    hideIconChild(child, stateTagId)
-                } else if (hiddenStockIcons.remove(child) != null) {
-                    restoreIconChild(child, stateTagId)
+                    if (hideIconChild(child, stateTagId, collapse = true)) changed = true
+                } else {
+                    if (hiddenStockIcons.remove(child) != null) {
+                        if (restoreIconChild(child, stateTagId)) changed = true
+                    }
+                    // OriginOS can push slot='mute' into visibleState=HIDDEN (alpha=0) when replaced
+                    // icons consume StatusIconContainer width; force active silent/vibrate icon visible.
+                    if (isRingerIconSlot(child) && isStockRingerIconActive(child)) {
+                        if (restoreIconChild(child, stateTagId)) changed = true
+                    }
                 }
             }
+            if (changed) container.requestLayout()
         }
     }
 
