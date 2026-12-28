@@ -1,64 +1,84 @@
 # VTIOS
 
-为 vivo 国行 OriginOS 7 打造的 Xposed 模块。它让状态栏、控制中心、音量面板和桌面的圆角彼此协调，也能在退出视频时接住刚刚手调的亮度。
+<img src="./assets/vtios-hero.svg" alt="VTIOS — status bar, launcher, and settings for OriginOS 7" width="100%">
 
-[下载 2.3.1-beta.1 测试版](https://github.com/xkkabishou/VTIOS/releases/tag/231-2.3.1-beta.1) · [反馈问题](https://github.com/xkkabishou/VTIOS/issues) · [GPL-3.0](LICENSE)
+<p>
+  <a href="https://github.com/xkkabishou/VTIOS/releases"><img alt="Latest beta" src="https://img.shields.io/badge/Latest-2.3.2--beta.1-7c3aed?style=for-the-badge"></a>
+  <a href="https://github.com/xkkabishou/VTIOS/issues"><img alt="Report an issue" src="https://img.shields.io/badge/Feedback-Open%20an%20issue-2563eb?style=for-the-badge"></a>
+  <a href="LICENSE"><img alt="GPL 3.0 only" src="https://img.shields.io/badge/License-GPL--3.0--only-334155?style=for-the-badge"></a>
+</p>
 
-> **适配范围**　功能基线在 vivo X200 Ultra 国行 OriginOS 7、Android 17 上验证。公开版使用独立包名和签名，首个测试版已完成构建与静态检查，尚未以新包名装机验证。其他机型、系统或插件版本的表现可能不同。
+**VTIOS** is an Xposed module for vivo China-ROM devices running OriginOS 7. It aligns rounded corners across the status bar, Quick Settings, volume panel, launcher, settings, and notifications—and can preserve a manual video brightness adjustment after the player exits.
 
-## 功能与初始设置
+> **Compatibility baseline:** core behavior is based on testing on the vivo X200 Ultra with China-ROM OriginOS 7 and Android 17. The public build uses an independent package name and signature, and the beta may not yet have been installed and validated on the same device configuration under that new package name. Other devices, ROM builds, and framework versions may differ.
 
-| 功能 | 初始状态 | 使用体验 |
+## Features
+
+| Feature | Default | Experience |
 | --- | --- | --- |
-| iOS 状态栏 | 开启 | 左侧时钟、双卡信号、胶囊电池与锁屏同步。原子岛展开时，时间和网络图标会按剩余空间让位。 |
-| iOS 控制中心 | 关闭 | 为独立控制中心调整磁贴、组合卡和滑杆。选中“跟随屏幕圆角”时，音乐封面和“未在播放”的音符底板与卡片外框同心。 |
-| iOS 音量面板 | 开启 | 首次按键显示音量胶囊，连续调节时收窄。可滑动调节，点击顶部的三个点展开系统多声道面板。 |
-| 跟随屏幕圆角 | 开启 | 读取内屏四角。大面板跟随屏幕，内层按间距缩小，桌面图标、文件夹和小组件按网格适配。 |
-| 视频亮度自动续接 | 关闭 | 播放器释放窗口亮度后，暂时沿用手势调整的亮度。锁屏、调整系统亮度或切换亮度模式会结束续接。 |
+| iOS-style status bar | Enabled | Left-aligned clock, dual-SIM signals, capsule battery, and synchronized lock-screen layout. The Atomic Island adjusts clock and network space as it expands. |
+| iOS-style Quick Settings | Disabled | Independent tile, combined card, and slider presentation. With screen-rounded corners enabled, media artwork and empty-media surfaces stay concentric with card borders. |
+| iOS-style volume panel | Enabled | A compact capsule appears for the first key press and narrows during continued adjustment. Drag to set volume or tap the overflow control for the system multi-channel panel. |
+| Screen-rounded corners | Enabled | Reads the display's four inner-screen corners. Large surfaces follow the screen radius, inner surfaces subtract spacing, and launcher icons, folders, and widgets align to the grid. |
+| Video brightness continuation | Disabled | Temporarily retains a gesture-adjusted brightness after a video player releases window brightness. Locks, system-brightness changes, or brightness-mode changes end continuation. |
 
-## 安装与作用域
+## Installation
 
-1. 下载发布页中的 `VTIOS-2.3.1-beta.1.apk`，核对校验值后安装。包名为 `io.github.xkkabishou.vtios`。
-2. 在 [Vector](https://github.com/JingMatrix/Vector) 或兼容的 LSPosed 框架中启用模块，为主用户按下表勾选作用域。仅用外观功能时可以取消勾选系统框架。
-3. 打开 VTIOS，选择需要的功能。“应用外观并重启界面”需要 Root，会关闭系统设置，重启桌面和系统界面，手机可能锁屏。该按钮只重载界面进程。
+1. Download `VTIOS-2.3.2-beta.1.apk` from the [GitHub releases](https://github.com/xkkabishou/VTIOS/releases) page, verify the checksum, and install it. The public package name is `io.github.xkkabishou.vtios`.
+2. Enable the module in [Vector](https://github.com/JingMatrix/Vector) or a compatible LSPosed framework. Select scopes for the primary user using the table below.
+3. Open VTIOS and enable the features you need.
 
-| 作用域 | 对应功能 |
+> “Apply appearance and restart UI” requires root. It closes Settings, restarts the launcher and system UI, and may lock the phone. It reloads UI processes only.
+
+| Scope | Features |
 | --- | --- |
-| 系统界面 `com.android.systemui` | 状态栏、锁屏、通知、控制中心、音量面板、Wi-Fi 通话磁贴 |
-| 桌面 `com.bbk.launcher2` | 桌面底栏、图标、文件夹、小组件和最近任务 |
-| 设置 `com.android.settings` | 跟随系统样式的分组卡片与弹窗 |
-| 系统框架 `android`（可选） | 仅用于视频亮度自动续接，首次勾选需按框架说明重新加载系统框架 |
+| System UI — `com.android.systemui` | Status bar, lock screen, notifications, Quick Settings, volume panel, Wi-Fi Calling tile |
+| Launcher — `com.bbk.launcher2` | Dock, icons, folders, widgets, and recent tasks |
+| Settings — `com.android.settings` | Rounded grouped cards and dialogs that follow system appearance |
+| System framework — `android` *(optional)* | Video-brightness continuation only; reload the framework after first enabling it |
 
-控制中心和最近任务插件随宿主加载。无需勾选播放器或单独勾选插件。临时 Root 设备整机重启后可能失去 Root，操作前请确认恢复方法。
+Quick Settings and recent-task plugins load with their host apps. No player scopes or separate plugin scopes are required. A temporary-root device may lose root after a full reboot, so confirm your recovery method before changing this state.
 
-## 使用细节
+## Usage notes
 
-- **控制中心**　顶部信息跟随“iOS 状态栏”，面板由“iOS 控制中心”单独管理。保留系统的磁贴名称开关、编辑功能、媒体内容和隐私提示。默认会隐藏状态栏的通知图标，可在“状态栏细节”中调整。
-- **圆角**　同一屏幕上不同层的半径可以不同。以 X200 Ultra 为例，整屏半径为 32 dp，内缩 8 dp 的卡片使用 24 dp。文件夹和多格图标按可见边缘对齐。透明时钟、应用自绘内容和底部手势条保持原样。
-- **亮度**　在“显示与亮度”中开启。模块根据前台窗口、视频解码和滑动期间连续变化的亮度识别手调，只在内存中接续。自动模式下，环境光越过原厂调节区间后交还系统。使用遮罩、只在松手时设置亮度或无法被系统识别为视频的播放器可能不触发。模块不改变自动亮度曲线、温控或高亮上限。
-- **Wi-Fi 通话**　可从系统的磁贴编辑页添加。启用后会将目标卡的通话偏好临时改成“仅 Wi-Fi”并请求注册，关闭时恢复原有偏好。长按可打开通话设置。此功能依赖设备和运营商支持，切换模块或卸载前请先关闭该磁贴。
+- **Quick Settings**: Top status information follows the status-bar setting; the panel itself is controlled by iOS-style Quick Settings. The module preserves native tile names, editing, media, and privacy prompts. Notification icons in the status bar are hidden by default and can be adjusted in Status Bar Details.
+- **Rounded corners**: Different visual layers may use different radii. For example, X200 Ultra surfaces use 32 dp at the outer edge and 24 dp for cards inset 8 dp. Folders and multi-cell icons align to visible edges. Transparent clocks, app-drawn content, and navigation gesture areas remain unchanged.
+- **Brightness**: Enable it in Display & brightness. VTIOS recognizes foreground-window changes, video decoding, and continuously changing brightness during a gesture, then keeps the adjustment only in memory. In automatic mode, ambient light beyond the original firmware adjustment range returns control to the system. Overlay-based players, players that set brightness only on release, or players that the framework does not recognize as video may not trigger it. VTIOS does not change the automatic curve, thermal policy, or maximum brightness.
+- **Wi-Fi Calling**: Add the tile from the system tile editor. When enabled, VTIOS temporarily changes the selected SIM's call preference to Wi-Fi-only and requests registration. Disabling the tile restores the original preference. A long press opens calling settings. Device and carrier support are required; disable the tile before switching or uninstalling the module.
 
-## 升级与恢复
+## Upgrade and recovery
 
-公开版与早期私人版的包名和证书不同，无法覆盖升级，设置也不会自动迁移。请先停用原模块，避免两个版本同时修改同一界面。更新公开版时请使用签名一致的安装包。
+The public build and earlier private builds use different package names and certificates, so they cannot replace each other. Disable the old module before installation and avoid enabling both versions for the same UI surface. When updating, use a package signed with the same certificate.
 
-如出现异常，先在框架中取消相关作用域或停用 VTIOS，重新加载对应进程。系统框架中的亮度功能需要单独重载框架才能彻底卸载。系统更新可能改变内部类和布局。反馈时请附上机型、系统版本、相关开关与复现步骤，移除个人信息后再分享日志或局部截图。
+If a UI issue appears, disable VTIOS or remove the affected scope in the framework, then reload the relevant process. The brightness feature in the system framework requires a separate framework reload to be fully removed. System updates may change internal classes or layouts.
 
-## 构建与验证
+When reporting an issue, include the device model, system build, enabled switches, and reproduction steps. Remove personal information before sharing logs or screenshots.
 
-使用 JDK 17、Android SDK 35 和 Build Tools 35.0.1，在项目根目录执行以下命令。
+## Build and verify
+
+Use JDK 17, Android SDK 35, and Build Tools 35.0.1. Run both variants and static checks from the repository root:
 
 ```sh
 ./gradlew testDebugUnitTest testReleaseUnitTest lintDebug lintRelease
 ./gradlew assembleDebug assembleRelease assembleDebugAndroidTest
 ```
 
-发布构建启用 R8，输出 `app/build/outputs/apk/release/app-release-unsigned.apk`。自行分发时请使用自己的签名。项目仓库不包含发布私钥。下载的公开版可用 `apksigner verify --print-certs` 检查签名，证书 SHA-256 如下。
+The release build uses R8 and produces `app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with your own keystore before distribution; this repository does not contain release keys.
+
+Verify a downloaded public build with:
+
+```sh
+apksigner verify --print-certs VTIOS-2.3.2-beta.1.apk
+```
+
+Public certificate SHA-256:
 
 ```text
 1e2f61cfa70b686c0607e8f9da442f30fd35e8b6ba6428b80b8e2f3255edb37e
 ```
 
-## 来源与许可
+## Source and license
 
-VTIOS 延续 OriginIOSBar 的状态栏和 Wi-Fi 通话功能，项目代码按 [GNU GPL 第 3 版](LICENSE)（GPL-3.0-only）发布。[第三方组件说明](app/src/main/assets/licenses/NOTICE.txt) 随安装包提供。项目由社区独立开发，与 Apple、vivo 或框架维护团队无隶属关系。
+VTIOS continues the status-bar and Wi-Fi Calling work from OriginIOSBar. The project is released under [GNU GPL 3.0-only](LICENSE). Third-party notices are included in [app/src/main/assets/licenses/NOTICE.txt](app/src/main/assets/licenses/NOTICE.txt).
+
+This community project is independent of Apple, vivo, and framework maintainers.
