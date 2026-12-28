@@ -324,6 +324,8 @@ object IosStatusStateMonitor {
 
     @SuppressLint("MissingPermission")
     private fun refreshActiveWifi(context: Context, dispatch: Boolean = false) {
+        val wifiMgr = context.getSystemService(WifiManager::class.java)
+        val wifiEnabled = runCatching { wifiMgr?.isWifiEnabled ?: false }.getOrDefault(false)
         val cm = context.getSystemService(ConnectivityManager::class.java)
         var foundRssi: Int? = null
         var activeIsWifi = false
@@ -331,29 +333,21 @@ object IosStatusStateMonitor {
             val active = cm.activeNetwork
             val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
             if (activeCaps != null) {
-                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                if (wifiEnabled && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                     activeIsWifi = true
                     foundRssi = resolveWifiRssi(context, activeCaps)
                 }
-                val cellularOnly = IosStatusRules.isCellularOnlyDefaultNetwork(
+                defaultNetworkIsCellularOnly = IosStatusRules.isCellularOnlyDefaultNetwork(
                     hasCellularTransport = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
                     hasWifiTransport = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                 )
-                defaultNetworkIsCellularOnly = cellularOnly
+            } else {
+                defaultNetworkIsCellularOnly = false
             }
         }
-        if (foundRssi == null) {
-            val info = runCatching {
-                @Suppress("DEPRECATION")
-                context.getSystemService(WifiManager::class.java)?.connectionInfo
-            }.getOrNull()
-            val connected = info != null &&
-                info.supplicantState == android.net.wifi.SupplicantState.COMPLETED &&
-                (info.networkId != -1 || IosStatusRules.isValidWifiRssi(info.rssi))
-            if (connected && info != null) {
-                foundRssi = if (IosStatusRules.isValidWifiRssi(info.rssi)) info.rssi else DEFAULT_VALID_WIFI_RSSI
-                activeIsWifi = true
-            }
+        if (!wifiEnabled) {
+            wifiNetworks.clear()
+            foundRssi = null
         }
         val changed = wifiFallbackRssi != foundRssi
         wifiFallbackRssi = foundRssi
@@ -363,6 +357,21 @@ object IosStatusStateMonitor {
         if (dispatch && changed) {
             recomputeAndDispatch()
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun hasActiveInternet(): Boolean {
+        if (airplaneMode) return false
+        val ctx = appContext ?: return false
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && (
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            )
     }
 
     @SuppressLint("MissingPermission")
@@ -425,10 +434,12 @@ object IosStatusStateMonitor {
                 override fun onLost(network: Network) {
                     if (activeDefaultNetwork == network) {
                         activeDefaultNetwork = null
-                        if (defaultNetworkIsCellularOnly) {
-                            defaultNetworkIsCellularOnly = false
-                            recomputeAndDispatch()
-                        }
+                        wifiFallbackRssi = null
+                        defaultNetworkIsCellularOnly = false
+                        lastTrafficBytes = -1L
+                        lastTrafficTimeMs = 0L
+                        networkSpeedBytesPerSec = -1L
+                        recomputeAndDispatch()
                     }
                 }
             })
@@ -458,8 +469,13 @@ object IosStatusStateMonitor {
             hasCellularTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
             hasWifiTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
         )
+        if (cellularOnly) {
+            wifiFallbackRssi = null
+        }
         if (defaultNetworkIsCellularOnly != cellularOnly) {
             defaultNetworkIsCellularOnly = cellularOnly
+            recomputeAndDispatch()
+        } else if (cellularOnly) {
             recomputeAndDispatch()
         }
     }
@@ -854,6 +870,15 @@ object IosStatusStateMonitor {
     }
 
     private fun sampleNetworkSpeed() {
+        if (!hasActiveInternet()) {
+            lastTrafficBytes = -1L
+            lastTrafficTimeMs = 0L
+            if (networkSpeedBytesPerSec != -1L) {
+                networkSpeedBytesPerSec = -1L
+                recomputeAndDispatch()
+            }
+            return
+        }
         val rx = TrafficStats.getTotalRxBytes()
         val tx = TrafficStats.getTotalTxBytes()
         if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
@@ -998,7 +1023,9 @@ object IosStatusStateMonitor {
                     }
                     WifiManager.WIFI_STATE_CHANGED_ACTION -> {
                         val wifiState = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
-                        if (wifiState == WifiManager.WIFI_STATE_DISABLED) {
+                        if (wifiState == WifiManager.WIFI_STATE_DISABLED ||
+                            wifiState == WifiManager.WIFI_STATE_DISABLING
+                        ) {
                             wifiNetworks.clear()
                             wifiFallbackRssi = null
                             recomputeAndDispatch()
@@ -1007,7 +1034,15 @@ object IosStatusStateMonitor {
                         }
                     }
                     WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
-                        refreshActiveWifi(context, dispatch = true)
+                        @Suppress("DEPRECATION")
+                        val info = intent.getParcelableExtra<android.net.NetworkInfo>(WifiManager.EXTRA_NETWORK_INFO)
+                        if (info != null && !info.isConnected) {
+                            wifiFallbackRssi = null
+                            wifiNetworks.clear()
+                            recomputeAndDispatch()
+                        } else {
+                            refreshActiveWifi(context, dispatch = true)
+                        }
                     }
                     WifiManager.RSSI_CHANGED_ACTION -> {
                         val newRssi = intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, Int.MIN_VALUE)
@@ -1353,15 +1388,21 @@ object IosStatusStateMonitor {
             }
         }
 
-        val effectiveRssis = if (wifiNetworks.isNotEmpty()) {
+        val wifiEnabled = appContext?.let { ctx ->
+            runCatching { ctx.getSystemService(WifiManager::class.java)?.isWifiEnabled ?: false }.getOrDefault(false)
+        } ?: false
+        val effectiveRssis = if (!wifiEnabled) {
+            emptyList()
+        } else if (wifiNetworks.isNotEmpty()) {
             wifiNetworks.values
         } else {
             wifiFallbackRssi?.let { listOf(it) }.orEmpty()
         }
         val (resolvedWifiConnected, resolvedWifiLevel) = IosStatusRules.resolveEffectiveWifiState(
             wifiRssis = effectiveRssis,
-            defaultNetworkIsCellularOnly = defaultNetworkIsCellularOnly && wifiFallbackRssi == null
+            defaultNetworkIsCellularOnly = defaultNetworkIsCellularOnly
         )
+        val effectiveSpeed = if (hasActiveInternet()) networkSpeedBytesPerSec else -1L
         val next = NetworkDisplayState(
             airplaneMode = ov.airplane ?: airplaneMode,
             wifiConnected = ov.wifiConnected ?: resolvedWifiConnected,
@@ -1371,7 +1412,7 @@ object IosStatusStateMonitor {
             focusOn = ov.focus ?: focusOn,
             silentOn = ov.silent ?: silentOn,
             vibrateOn = ov.vibrate ?: vibrateOn,
-            networkSpeedBytesPerSec = ov.speedBps ?: networkSpeedBytesPerSec
+            networkSpeedBytesPerSec = ov.speedBps ?: effectiveSpeed
         )
         currentState = next
 

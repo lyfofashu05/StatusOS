@@ -525,12 +525,13 @@ object IosStatusRules {
     /** Format combined network speed (bytes/sec) into compact two-line (value, unit) strings. */
     fun formatNetworkSpeed(bytesPerSec: Long): Pair<String, String> {
         val bps = bytesPerSec.coerceAtLeast(0L)
-        if (bps < 1024L) {
-            return if (bps == 0L) "0" to "KB/s" else bps.toString() to "B/s"
+        if (bps == 0L) {
+            return "0" to "KB/s"
         }
         val kbps = bps / 1024.0
         if (kbps < 100.0) {
-            return String.format(java.util.Locale.US, "%.1f", kbps) to "KB/s"
+            val formatted = String.format(java.util.Locale.US, "%.1f", kbps)
+            return (if (formatted == "0.0") "0" else formatted) to "KB/s"
         }
         if (kbps < 1024.0) {
             return kotlin.math.round(kbps).toInt().toString() to "KB/s"

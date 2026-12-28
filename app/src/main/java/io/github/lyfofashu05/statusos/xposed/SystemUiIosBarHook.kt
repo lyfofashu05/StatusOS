@@ -518,17 +518,40 @@ object SystemUiIosBarHook {
             if (state != null) {
                 runCatching {
                     XposedHelpers.setIntField(state, "visibleState", 0)
+                    XposedHelpers.setFloatField(state, "alpha", 1f)
                     XposedHelpers.callMethod(state, "setAlpha", 1f, null)
+                    XposedHelpers.callMethod(state, "applyToView", child)
                 }
             }
         }
+        runCatching {
+            XposedHelpers.callMethod(child, "setVisibleState", 0, false)
+        }
         var changed = false
-        if (child.visibility == View.GONE) {
+        if (child.visibility != View.VISIBLE) {
             child.visibility = View.VISIBLE
             changed = true
         }
         if (child.alpha != 1f) child.alpha = 1f
         return changed
+    }
+
+    private fun isInsideSplitQs(view: View): Boolean {
+        var p: Any? = view
+        while (p is View) {
+            if (p.javaClass.name == CLS_SPLIT_QS_STATUS_BAR) return true
+            p = p.parent
+        }
+        return false
+    }
+
+    private fun isInsideKeyguardStatusBar(view: View): Boolean {
+        var p = view.parent
+        while (p is View) {
+            if (p.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW) return true
+            p = p.parent
+        }
+        return false
     }
 
     private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
@@ -565,8 +588,7 @@ object SystemUiIosBarHook {
                     if (hiddenStockIcons.remove(child) != null) {
                         if (restoreIconChild(child, stateTagId)) changed = true
                     }
-                    // OriginOS can push slot='mute' into visibleState=HIDDEN (alpha=0) when replaced
-                    // icons consume StatusIconContainer width; force active silent/vibrate icon visible.
+                    // OriginOS pushes slot='mute' into visibleState=HIDDEN (alpha=0); keep active silent/vibrate visible.
                     if (isRingerIconSlot(child) && isStockRingerIconActive(child)) {
                         if (restoreIconChild(child, stateTagId)) changed = true
                     }
@@ -577,6 +599,22 @@ object SystemUiIosBarHook {
     }
 
     private fun hookStatusIconContainer(classLoader: ClassLoader, config: HookConfig) {
+        runCatching {
+            val iconViewCls = XposedHelpers.findClass("com.android.systemui.statusbar.StatusBarIconView", classLoader)
+            XposedBridge.hookAllMethods(iconViewCls, "setVisibleState", object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (!config.isEnabled()) return
+                    val view = param.thisObject as? View ?: return
+                    if (!isRingerIconSlot(view) || !isStockRingerIconActive(view)) return
+                    if (isInsideSplitQs(view)) return
+                    val requested = param.args.firstOrNull() as? Int ?: return
+                    if (requested != 0 && (isInsidePhoneStatusBar(view) || (config.isSyncKeyguard() && isInsideKeyguardStatusBar(view)))) {
+                        param.args[0] = 0
+                    }
+                }
+            })
+        }.onFailure { XposedBridge.log("StatusOS: StatusBarIconView hook failed: $it") }
+
         runCatching {
             val blockableCls = XposedHelpers.findClass(CLS_BLOCKABLE_LINEAR_LAYOUT, classLoader)
             XposedBridge.hookAllMethods(blockableCls, "shouldShowByPolicy", object : XC_MethodHook() {

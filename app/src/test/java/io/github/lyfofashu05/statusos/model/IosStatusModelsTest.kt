@@ -234,7 +234,8 @@ class IosStatusModelsTest {
     @Test
     fun formatNetworkSpeed_formatsCompactValueAndUnit() {
         assertEquals("0" to "KB/s", IosStatusRules.formatNetworkSpeed(0))
-        assertEquals("512" to "B/s", IosStatusRules.formatNetworkSpeed(512))
+        assertEquals("0" to "KB/s", IosStatusRules.formatNetworkSpeed(10))
+        assertEquals("0.5" to "KB/s", IosStatusRules.formatNetworkSpeed(512))
         assertEquals("1.5" to "KB/s", IosStatusRules.formatNetworkSpeed(1536))
         assertEquals("450" to "KB/s", IosStatusRules.formatNetworkSpeed(450 * 1024L))
         assertEquals("4.5" to "MB/s", IosStatusRules.formatNetworkSpeed((4.5 * 1024 * 1024).toLong()))

@@ -164,8 +164,10 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Fixed stock silent & vibrate icon (\`slot='mute'\`)**: Device dumpsys showed \`vowifi\`, \`mobile\`, and \`wifi\` still reserving ~146 px inside \`StatusIconContainer\`, pushing \`slot='mute'\` into \`visibleState=HIDDEN\` (\`alpha=0\`, \`translation=-98\`). Replaced stock icons now collapse with \`View.GONE\` (restored on disable), and active \`mute\`/\`volume\`/\`vibrate\`/\`silent\`/\`ringer\` icons are kept visible (\`visibleState=ICON\`, \`alpha=1\`).
-          - **Retained all \`2.3.7-beta.1\` fixes**: Resilient Wi-Fi icon detection, hidden Vivo stock grey network bar, uniform speed/VoLTE/signal/4G spacing, matching RAT font weight/proportions, and default-visible notification icons.
+          - **Fixed stock silent & vibrate icon (\`slot='mute'\`)**: Hooked \`StatusBarIconView.setVisibleState\` on the top status bar and lockscreen (never QS) so active silent/vibrate icons stay in \`visibleState=ICON (0)\`, and updated \`restoreIconChild\` to call \`setVisibleState(0, false)\` + \`applyToView(child)\` alongside \`visibility=VISIBLE\` and \`alpha=1\`.
+          - **Wi-Fi icon clears immediately when off or disconnected**: Checks \`WifiManager.isWifiEnabled\`, clears both \`wifiNetworks\` and \`wifiFallbackRssi\` on \`WIFI_STATE_DISABLING\` / \`WIFI_STATE_DISABLED\` / disconnected \`NETWORK_STATE_CHANGED_ACTION\` / cellular-only default route, and drops stale \`connectionInfo\` fallback.
+          - **Network speed hides immediately when offline**: Checks active internet connectivity (\`ConnectivityManager.activeNetwork\` with \`NET_CAPABILITY_INTERNET\`) and clears the speed indicator instantly when both Wi-Fi and mobile data are disconnected or in airplane mode.
+          - **Removed \`B/s\` unit**: Smallest displayed network speed unit is now \`KB/s\` (e.g. \`0 KB/s\`, \`0.5 KB/s\`, \`1.5 KB/s\`).
 
           ### Assets
           EOF
