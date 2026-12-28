@@ -942,6 +942,7 @@ object IosStatusStateMonitor {
         }.getOrDefault(false)
     }
 
+    @SuppressLint("MissingPermission")
     private fun readMobileDataEnabled(context: Context): Boolean {
         val dataSubId = defaultDataSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
         val telEnabled = runCatching {
