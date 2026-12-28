@@ -1,12 +1,12 @@
 package io.github.lyfofashu05.statusos.xposed
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -22,7 +22,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.LinearInterpolator
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import de.robv.android.xposed.XC_MethodHook
@@ -51,6 +51,7 @@ object SystemUiIosBarHook {
 
     private const val TAG_CLUSTER = "origin_ios_cluster"
     private const val TAG_QS_HEADER = "origin_ios_qs_header"
+    private const val TAG_STOCK_RINGER = "statusos_stock_ringer"
 
     private const val CLS_PHONE_STATUS_BAR_VIEW = "com.android.systemui.statusbar.phone.PhoneStatusBarView"
     private const val CLS_KEYGUARD_STATUS_BAR_VIEW = "com.vivo.systemui.statusbar.phone.VivoKeyguardStatusBarView"
@@ -104,8 +105,7 @@ object SystemUiIosBarHook {
     private var currentIslandAvoidTxPx: Float = 0f
 
     private val clocksHiddenForIsland = WeakHashMap<TextView, Boolean>()
-    private val accessoryAnimators = WeakHashMap<TextView, ValueAnimator>()
-    private val lastAccessoryKinds = WeakHashMap<TextView, IosStatusAccessorySpan.Kind?>()
+    private val stockRingerViews = WeakHashMap<ViewGroup, ImageView>()
     private val trackedEndLayoutListeners = WeakHashMap<View, Boolean>()
     private val trackedQsIconContainers = WeakHashMap<View, Boolean>()
     private val stockSbPadding = WeakHashMap<View, Pair<Int, Int>>()
@@ -144,6 +144,14 @@ object SystemUiIosBarHook {
                     if (isTargetStatusIconContainer(c, config)) {
                         applyStockIconVisibility(c, config)
                         c.requestLayout()
+                    }
+                }
+            }
+            synchronized(trackedBars) {
+                trackedBars.removeAll { it.get() == null }
+                trackedBars.forEach { ref ->
+                    ref.get()?.let { bar ->
+                        bar.post { syncStockRingerFromBar(bar, config) }
                     }
                 }
             }
@@ -551,6 +559,108 @@ object SystemUiIosBarHook {
         }
     }
 
+    private fun ensureStockRingerView(bar: ViewGroup): ImageView? {
+        synchronized(stockRingerViews) {
+            stockRingerViews[bar]?.let { return it }
+        }
+        val res = bar.resources
+        val pkg = bar.context.packageName
+        val capsuleId = res.getIdentifier("status_bar_start_side_except_capsule", "id", pkg)
+        val clockId = res.getIdentifier("clock", "id", pkg)
+        val capsule = (if (capsuleId != 0) bar.findViewById<LinearLayout>(capsuleId) else null) ?: return null
+        capsule.findViewWithTag<ImageView>(TAG_STOCK_RINGER)?.let { existing ->
+            synchronized(stockRingerViews) { stockRingerViews[bar] = existing }
+            return existing
+        }
+        val clock = if (clockId != 0) capsule.findViewById<View>(clockId) else null
+        val insertIdx = if (clock != null) (capsule.indexOfChild(clock) + 1).coerceAtMost(capsule.childCount) else 1
+        val d = res.displayMetrics.density
+        val sizePx = (15f * d).roundToInt()
+        val iv = ImageView(bar.context).apply {
+            tag = TAG_STOCK_RINGER
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val lp = LinearLayout.LayoutParams(sizePx, sizePx).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            marginStart = (4f * d).roundToInt()
+            marginEnd = (2f * d).roundToInt()
+        }
+        capsule.addView(iv, insertIdx, lp)
+        synchronized(stockRingerViews) { stockRingerViews[bar] = iv }
+        return iv
+    }
+
+    private fun isStockIconSlotVisible(child: View): Boolean {
+        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull() ?: return false
+        return runCatching { XposedHelpers.getBooleanField(iconObj, "visible") }.getOrDefault(false)
+    }
+
+    private fun readStockSlotName(child: View): String = (
+        runCatching { XposedHelpers.getObjectField(child, "mSlot") as? String }.getOrNull()
+            ?: runCatching { XposedHelpers.callMethod(child, "getSlot") as? String }.getOrNull()
+            ?: ""
+        ).lowercase()
+
+    private fun resolveStockIconDrawable(child: View): Drawable? {
+        val direct = (child as? ImageView)?.drawable
+        if (direct != null) {
+            return direct.constantState?.newDrawable(child.resources)?.mutate() ?: direct
+        }
+        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull() ?: return null
+        val icon = runCatching { XposedHelpers.getObjectField(iconObj, "icon") as? Icon }.getOrNull() ?: return null
+        return runCatching { icon.loadDrawable(child.context)?.mutate() }.getOrNull()
+    }
+
+    private fun syncStockRingerFromBar(bar: ViewGroup, config: HookConfig) {
+        if (bar.javaClass.name != CLS_PHONE_STATUS_BAR_VIEW) return
+        val iv = ensureStockRingerView(bar) ?: return
+        if (!config.isEnabled() || !config.isShowStatusAccessories()) {
+            if (iv.visibility != View.GONE) iv.visibility = View.GONE
+            return
+        }
+        val res = bar.resources
+        val pkg = bar.context.packageName
+        val statusIconsId = res.getIdentifier("statusIcons", "id", pkg)
+        val statusIcons = (if (statusIconsId != 0) bar.findViewById<ViewGroup>(statusIconsId) else null) ?: return
+
+        var muteView: View? = null
+        var volumeView: View? = null
+        for (i in 0 until statusIcons.childCount) {
+            val child = statusIcons.getChildAt(i)
+            when (readStockSlotName(child)) {
+                "mute" -> if (isStockIconSlotVisible(child)) muteView = child
+                "volume" -> if (isStockIconSlotVisible(child)) volumeView = child
+            }
+        }
+        val source = muteView ?: volumeView
+        if (source == null) {
+            if (iv.visibility != View.GONE) iv.visibility = View.GONE
+            return
+        }
+        val drawable = resolveStockIconDrawable(source)
+        if (drawable == null) {
+            if (iv.visibility != View.GONE) iv.visibility = View.GONE
+            return
+        }
+        val clockId = res.getIdentifier("clock", "id", pkg)
+        val clock = if (clockId != 0) bar.findViewById<TextView>(clockId) else null
+        val fgColor = clock?.currentTextColor ?: Color.WHITE
+        val d = res.displayMetrics.density
+        val sizePx = (15f * d * config.getScaleFactor()).roundToInt()
+        (iv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            if (lp.width != sizePx || lp.height != sizePx) {
+                lp.width = sizePx
+                lp.height = sizePx
+                iv.layoutParams = lp
+            }
+        }
+        drawable.setTint(fgColor)
+        iv.setImageDrawable(drawable)
+        if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
+    }
+
     private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
         val res = container.resources
         val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
@@ -574,7 +684,7 @@ object SystemUiIosBarHook {
             }
         } else {
             // Keep all non-replaced stock icons (BT, headset, hotspot, rotate, alarm, etc.) cleanly on the right.
-            // Replaced icons (network/wifi/airplane/volte/speed/mute-when-custom) collapse with View.GONE so zero gap remains.
+            // Replaced icons (network/wifi/airplane/volte/speed/mute/volume) collapse with View.GONE so zero gap remains.
             container.alpha = 1f
             var changed = false
             for (i in 0 until container.childCount) {
@@ -588,6 +698,18 @@ object SystemUiIosBarHook {
             }
             repackVisibleStockIcons(container, config)
             if (changed) container.requestLayout()
+        }
+
+        // Mirror active stock mute/volume drawable straight beside the clock.
+        if (!isSplitQsIconContainer(container)) {
+            var p: Any? = container
+            while (p is ViewGroup) {
+                if (p.javaClass.name == CLS_PHONE_STATUS_BAR_VIEW) {
+                    syncStockRingerFromBar(p, config)
+                    break
+                }
+                p = p.parent
+            }
         }
     }
 
@@ -1297,9 +1419,7 @@ object SystemUiIosBarHook {
         if (!config.isShowStatusAccessories()) return null
         return when (IosStatusRules.resolveLeadingAccessory(IosStatusStateMonitor.getCurrentNetworkState())) {
             LeadingAccessory.FOCUS -> IosStatusAccessorySpan.Kind.FOCUS
-            LeadingAccessory.SILENT -> IosStatusAccessorySpan.Kind.SILENT
-            LeadingAccessory.VIBRATE -> IosStatusAccessorySpan.Kind.VIBRATE
-            LeadingAccessory.NONE -> null
+            else -> null
         }
     }
 
@@ -1313,59 +1433,18 @@ object SystemUiIosBarHook {
         return sb.toString()
     }
 
-    private fun playAccessoryAnimation(clock: TextView, span: IosStatusAccessorySpan) {
-        accessoryAnimators.remove(clock)?.cancel()
-        span.animProgress = 0f
-        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = when (span.kind) {
-                IosStatusAccessorySpan.Kind.VIBRATE -> 520L
-                IosStatusAccessorySpan.Kind.SILENT -> 480L
-                IosStatusAccessorySpan.Kind.FOCUS -> 320L
-            }
-            interpolator = LinearInterpolator()
-            addUpdateListener { va ->
-                span.animProgress = (va.animatedValue as? Float) ?: 1f
-                clock.invalidate()
-            }
-        }
-        accessoryAnimators[clock] = animator
-        clock.post { animator.start() }
-    }
-
     /**
-     * Render the active Focus / Silent / Vibrate icon inline immediately beside the clock.
-     * Animates smoothly when the mode changes and collapses cleanly to zero width when off.
+     * Focus moon indicator inline beside the clock. Silent & vibrate use the actual
+     * stock OriginOS StatusBarIconView drawables mirrored in [ensureStockRingerView].
      */
     private fun appendStatusAccessories(time: CharSequence, clock: View, config: HookConfig): CharSequence {
-        val kind = desiredAccessoryKind(config)
-        val tv = clock as? TextView
-        if (kind == null) {
-            if (tv != null) {
-                accessoryAnimators.remove(tv)?.cancel()
-                lastAccessoryKinds.remove(tv)
-            }
-            return time
-        }
+        val kind = desiredAccessoryKind(config) ?: return time
         val dm = clock.resources.displayMetrics
         val pt = minOf(dm.widthPixels, dm.heightPixels) / 402f
-        val prevKind = if (tv != null) lastAccessoryKinds[tv] else kind
-        val shouldAnimate = tv != null && prevKind != kind
-        val span = IosStatusAccessorySpan(
-            kind = kind,
-            gapPx = 4.2f * pt,
-            sizePx = 13.0f * pt,
-            animProgress = if (shouldAnimate) 0f else 1f
-        )
-        if (tv != null) {
-            lastAccessoryKinds[tv] = kind
-            if (shouldAnimate) {
-                playAccessoryAnimation(tv, span)
-            }
-        }
         val ssb = SpannableStringBuilder(time)
         val at = ssb.length
         ssb.append('\uFFFC')
-        ssb.setSpan(span, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        ssb.setSpan(IosStatusAccessorySpan(kind, 3.8f * pt, 13.0f * pt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         return ssb
     }
 
@@ -1392,7 +1471,6 @@ object SystemUiIosBarHook {
                 }
             }
             XposedBridge.hookAllMethods(cls, "updateClock", reassert)
-            // 系统的时钟深色回调会添加约 80% 的着色，这里让时间和图标同为纯黑或纯白。
             XposedBridge.hookAllMethods(cls, "onDarkChanged", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!config.isEnabled() || !config.isIosClockLayout()) return
@@ -1400,7 +1478,16 @@ object SystemUiIosBarHook {
                     val id = runCatching { XposedHelpers.getObjectField(clock, "mIconManagerID") as? String }.getOrNull()
                     if (id != "Top_Status_Bar") return
                     val darkIntensity = (param.args.getOrNull(1) as? Float) ?: 0f
-                    clock.setTextColor(IosBatteryDrawer.resolveFgColor(darkIntensity, clock.currentTextColor))
+                    val fgColor = IosBatteryDrawer.resolveFgColor(darkIntensity, clock.currentTextColor)
+                    clock.setTextColor(fgColor)
+                    var p = clock.parent
+                    while (p is ViewGroup) {
+                        if (p.javaClass.name == CLS_PHONE_STATUS_BAR_VIEW) {
+                            synchronized(stockRingerViews) { stockRingerViews[p] }?.drawable?.setTint(fgColor)
+                            break
+                        }
+                        p = p.parent
+                    }
                 }
             })
             XposedBridge.hookAllMethods(cls, "onConfigurationChanged", reassert)

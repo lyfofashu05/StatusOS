@@ -430,11 +430,9 @@ object IosStatusRules {
     fun isSimEffectivelyInService(sim: SimSignalState): Boolean =
         sim.inService && !isEmergencyOrNoServiceLabel(sim.carrierName)
 
-    /** Leading indicator rendered directly beside the clock: Focus > Silent > Vibrate. */
+    /** Focus moon indicator only; silent and vibrate use the stock OriginOS StatusBarIconView drawables. */
     fun resolveLeadingAccessory(state: NetworkDisplayState): LeadingAccessory = when {
         state.focusOn -> LeadingAccessory.FOCUS
-        state.silentOn -> LeadingAccessory.SILENT
-        state.vibrateOn -> LeadingAccessory.VIBRATE
         else -> LeadingAccessory.NONE
     }
 

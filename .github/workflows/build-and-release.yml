@@ -164,9 +164,9 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Hide 4G/5G/3G/E icon when mobile data is off**: Added \`mobileDataEnabled\` tracking via \`TelephonyManager.isDataEnabled\` + \`Settings.Global.mobile_data\` observer; when data is turned off, the RAT label disappears immediately while cellular signal bars stay visible and layout auto-adjusts.
-          - **Eliminate right-side system icon gaps**: Collapsed direct \`system_icons\` replaced siblings with \`View.GONE\`, trimmed extra \`paddingEnd\`/\`marginEnd\` on \`StatusIconContainer\`, and repacked all remaining stock icons (BT, headset, hotspot, auto-rotate, alarm, NFC, etc.) flush right with a tight \`2.5 dp\` gap directly against the network cluster.
-          - **Retained \`2.4.0-beta.1\` features**: Traced & animated OriginOS silent and vibrate icons directly beside the clock with damped bell-swing / buzz animations and zero middle floating icon.
+          - **Actual stock OriginOS silent & vibrate icons beside the clock**: Removed custom silent/vibrate drawing & animations. Reads the real stock \`StatusBarIconView\` (\`slot='mute'\` and \`slot='volume'\`) drawable & \`mIcon.visible\` state directly and displays it in an \`ImageView\` inserted right after \`app:id/clock\` inside \`app:id/status_bar_start_side_except_capsule\` (tinted to match the clock, \`View.GONE\` when in Ring mode).
+          - **Pure system font everywhere**: Removed bundled \`InterVariable.ttf\`, \`OFL-Inter.txt\`, and the \`Import sfpro.ttf\` UI/override completely. \`StatusBarFont\` now uses \`Typeface.DEFAULT\` (stock system font) across the entire status bar, clock, battery, control center, and app.
+          - **Retained \`2.4.1-beta.1\` fixes**: Hide \`4G\`/\`5G\`/\`3G\`/\`E\` when mobile data is off, hide Wi-Fi & speed when offline, minimum speed unit \`KB/s\`, and tightly repacked right-side stock icons with zero gap.
 
           ### Assets
           EOF

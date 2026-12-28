@@ -23,13 +23,6 @@
     <string name="settings_accessories">Silent, vibrate &amp; Focus icons</string>
     <string name="settings_volte_vonr">VoLTE &amp; VoNR badges</string>
     <string name="settings_network_speed">Network speed indicator</string>
-    <string name="settings_font">Status bar font</string>
-    <string name="font_import_title">Import sfpro.ttf</string>
-    <string name="font_status_custom">Active: custom sfpro.ttf</string>
-    <string name="font_status_builtin">Active: built-in Inter (tap above to import sfpro.ttf)</string>
-    <string name="font_import_ok">sfpro.ttf imported. Tap Apply &amp; Restart UI to update System UI.</string>
-    <string name="font_import_invalid">Selected file is not a valid TTF/OTF font.</string>
-    <string name="font_import_failed">Could not import font file.</string>
     <string name="settings_scale">Icon scale</string>
     <string name="settings_clock">Clock size</string>
     <string name="settings_restart">Apply &amp; Restart UI</string>

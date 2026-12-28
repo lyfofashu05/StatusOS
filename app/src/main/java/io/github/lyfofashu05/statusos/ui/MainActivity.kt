@@ -2,16 +2,10 @@ package io.github.lyfofashu05.statusos.ui
 
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Bundle
 import android.util.Log
-import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.ViewCompat
@@ -26,20 +20,12 @@ import io.github.lyfofashu05.statusos.config.PrefsStore
 import io.github.lyfofashu05.statusos.databinding.ActivityMainBinding
 import io.github.lyfofashu05.statusos.model.DisplayCorners
 import io.github.lyfofashu05.statusos.xposed.ModuleStatus
-import io.github.lyfofashu05.statusos.xposed.ui.StatusBarFont
-import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PrefsStore
-
-    private val pickFontLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            importCustomFont(uri)
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,72 +47,7 @@ class MainActivity : AppCompatActivity() {
 
         prefs = PrefsStore(this)
         renderStatus()
-        renderFontStatus()
-        applyUniformFont(binding.root)
         bindControls()
-    }
-
-    private fun applyUniformFont(view: View) {
-        if (view is TextView) {
-            val weight = when {
-                view.typeface?.style == Typeface.BOLD -> 700
-                view.id == R.id.tvStatusTitle -> 600
-                view.id == R.id.btnRestartSystemUi -> 600
-                else -> 500
-            }
-            view.typeface = StatusBarFont.get(this, weight)
-        }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                applyUniformFont(view.getChildAt(i))
-            }
-        }
-    }
-
-    private fun renderFontStatus() {
-        val custom = StatusBarFont.hasCustomSfPro(this)
-        binding.tvFontStatus.text = getString(
-            if (custom) R.string.font_status_custom else R.string.font_status_builtin
-        )
-    }
-
-    private fun importCustomFont(uri: Uri) {
-        val ok = runCatching {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching false
-            if (!StatusBarFont.isValidFontHeader(bytes)) {
-                runOnUiThread {
-                    Toast.makeText(this, R.string.font_import_invalid, Toast.LENGTH_LONG).show()
-                }
-                return
-            }
-            val internalFile = File(filesDir, StatusBarFont.CUSTOM_FONT_FILENAME)
-            internalFile.writeBytes(bytes)
-            runCatching {
-                filesDir.setReadable(true, false)
-                filesDir.setExecutable(true, false)
-                internalFile.setReadable(true, false)
-            }
-            getExternalFilesDir(null)?.let { extDir ->
-                runCatching {
-                    val extFile = File(extDir, StatusBarFont.CUSTOM_FONT_FILENAME)
-                    extFile.writeBytes(bytes)
-                    extFile.setReadable(true, false)
-                }
-            }
-            true
-        }.onFailure {
-            Log.e("StatusOS", "Failed to import custom font", it)
-        }.getOrDefault(false)
-
-        if (ok) {
-            StatusBarFont.reload(this)
-            applyUniformFont(binding.root)
-            renderFontStatus()
-            sendBroadcast(Intent(IosBarConfig.ACTION_RELOAD_CONFIG).setPackage(IosBarConfig.SYSTEMUI_PACKAGE))
-            Toast.makeText(this, R.string.font_import_ok, Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(this, R.string.font_import_failed, Toast.LENGTH_LONG).show()
-        }
     }
 
     private fun renderStatus() {
@@ -205,10 +126,6 @@ class MainActivity : AppCompatActivity() {
         binding.swShowAccessories.setOnCheckedChangeListener { _, v -> prefs.isShowStatusAccessories = v; notify() }
         binding.swVolteVonr.setOnCheckedChangeListener { _, v -> prefs.isShowVolteVonr = v; notify() }
         binding.swNetworkSpeed.setOnCheckedChangeListener { _, v -> prefs.isShowNetworkSpeed = v; notify() }
-
-        binding.btnImportFont.setOnClickListener {
-            pickFontLauncher.launch(arrayOf("*/*"))
-        }
 
         binding.sliderScale.addOnChangeListener { _, v, fromUser ->
             val pct = v.toInt()

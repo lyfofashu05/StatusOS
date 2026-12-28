@@ -253,7 +253,7 @@ class SurfaceRenderingTest {
                 val controls = listOf(binding.swEnabled, binding.swControlCenter, binding.swVolume,
                     binding.swCorners, binding.swVideoBrightness, binding.swDualSimStacked,
                     binding.swClockCenter, binding.swHideNotifs, binding.swBatteryCapsule, binding.swSyncKeyguard,
-                    binding.swShowAccessories, binding.swVolteVonr, binding.swNetworkSpeed, binding.btnImportFont)
+                    binding.swShowAccessories, binding.swVolteVonr, binding.swNetworkSpeed)
                 controls.forEach {
                     assertTrue(it.width > 0 && it.height >= 48 * density)
                     assertTrue(it.text.isNotBlank())
