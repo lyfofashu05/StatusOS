@@ -819,7 +819,7 @@ object IosStatusStateMonitor {
                                 refreshVivoVowifiStates()
                                 refreshWfcEnabledSubs(context, simMap.keys)
                                 WifiCallingModeOverride.dropStale(context, simMap.keys)
-                                XposedBridge.log("VTIOS 已读取 Wi-Fi 通话磁贴状态，共 ${currentState.sims.size} 张卡")
+                                XposedBridge.log("VTIOS: Loaded Wi-Fi Calling tile state for ${currentState.sims.size} SIM(s)")
                                 broadcastWfcTileState(context, currentState, force = true)
                             }
                         }
@@ -1069,7 +1069,7 @@ object IosStatusStateMonitor {
             val s1Carrier = ov.sim1Carrier
                 ?: baseSims.getOrNull(0)?.carrierName
                     ?.takeUnless { IosStatusRules.isEmergencyOrNoServiceLabel(it) }
-                ?: "中国电信"
+                ?: "China Telecom"
             val s2Carrier = ov.sim2Carrier
                 ?: baseSims.getOrNull(1)?.carrierName
                     ?.takeUnless { IosStatusRules.isEmergencyOrNoServiceLabel(it) }

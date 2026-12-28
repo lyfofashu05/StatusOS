@@ -40,13 +40,13 @@ class IosBarEntry : IXposedHookLoadPackage {
                 // 这里仅能收到用户在框架中勾选的包。没有已知样式接口的系统应用保留原样。
                 if (lpparam.packageName != IosBarConfig.LAUNCHER_PACKAGE &&
                     !CornerHook.hasOriginStyle(lpparam.classLoader)) {
-                    XposedBridge.log("VTIOS ${lpparam.packageName} 未提供兼容的 OriginUI 圆角接口")
+                    XposedBridge.log("VTIOS: ${lpparam.packageName} does not expose compatible OriginUI corner APIs")
                     return
                 }
                 if (HookConfig().surfaceOptions().unifiedCorners) {
                     CornerHook.onStartup(lpparam.packageName, lpparam.classLoader)
                 } else {
-                    XposedBridge.log("VTIOS ${BuildConfig.VERSION_NAME} ${lpparam.packageName} 统一圆角已关闭")
+                    XposedBridge.log("VTIOS ${BuildConfig.VERSION_NAME}: unified corners disabled for ${lpparam.packageName}")
                 }
             }
         }

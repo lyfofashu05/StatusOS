@@ -24,12 +24,12 @@ internal object SystemSurfaceHook {
     fun install(host: ClassLoader, options: SurfaceOptions) {
         if (installed) return
         val factory = XposedHelpers.findClassIfExists(FACTORY, host) ?: run {
-            XposedBridge.log("VTIOS 未找到系统插件工厂")
+            XposedBridge.log("VTIOS: system plugin factory not found")
             return
         }
         installed = true
-        XposedBridge.log("VTIOS " + BuildConfig.VERSION_NAME + " 系统界面启动，音量=" +
-            options.iosVolume + "，圆角=" + options.unifiedCorners + "，控制中心=" + options.iosControlCenter)
+        XposedBridge.log("VTIOS ${BuildConfig.VERSION_NAME}: SystemUI started, volume=" +
+            options.iosVolume + ", corners=" + options.unifiedCorners + ", controlCenter=" + options.iosControlCenter)
         if (!options.needsPlugin) return
 
         // 在插件第一次创建对象前接入，保证控制中心和音量面板首次读取的尺寸就一致。
@@ -40,13 +40,13 @@ internal object SystemSurfaceHook {
                 if (app.packageName != "com.vivo.systemuiplugin") return
                 synchronized(loaders) { if (loaders.put(plugin, true) != null) return }
                 val context = XposedHelpers.getObjectField(param.thisObject, "hostContext") as Context
-                if (options.unifiedCorners) installPart("控制中心和音量圆角") {
+                if (options.unifiedCorners) installPart("Control Center & Volume corners") {
                     CornerHook.installPlugin(plugin, DisplayCorners.read(context))
                 }
-                if (options.iosControlCenter) installPart("独立控制中心") {
+                if (options.iosControlCenter) installPart("Split Control Center") {
                     ControlCenterHook(plugin, options.unifiedCorners).install()
                 }
-                if (options.iosVolume) installPart("音量面板") { VolumeHook(plugin).install() }
+                if (options.iosVolume) installPart("Volume Panel") { VolumeHook(plugin).install() }
             }
         })
     }

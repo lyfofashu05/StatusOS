@@ -53,7 +53,7 @@ internal class ControlMediaCover(
             type.classLoader === ViewOutlineProvider::class.java.classLoader) return unbind()
         if (image !== cover || hook?.hookedMethod?.declaringClass != type) {
             unbind()
-            installPart("控制中心音乐封面") {
+            installPart("Control Center media cover") {
                 val method = type.getDeclaredMethod("getOutline", View::class.java, Outline::class.java)
                 hook = XposedBridge.hookMethod(method, outlineHook)
                 image = cover
@@ -78,7 +78,7 @@ internal class ControlMediaCover(
             // 宽屏封面和竖图在方形视图里另有居中边界。沿用其原生裁剪，不把留白也裁进来。
             if (!outline.getRect(bounds) || bounds.width() != bounds.height()) return
             if (!reported) {
-                XposedBridge.log("VTIOS 音乐封面圆角 ${outline.radius} → $next px，外框 $outerRadius px")
+                XposedBridge.log("VTIOS: media cover radius ${outline.radius} → $next px, outer $outerRadius px")
                 reported = true
             }
             outline.setRoundRect(bounds, next)

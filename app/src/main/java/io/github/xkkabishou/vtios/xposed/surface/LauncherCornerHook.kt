@@ -11,13 +11,13 @@ internal object LauncherCornerHook {
     private val plugins = WeakHashMap<ClassLoader, Boolean>()
 
     fun install(loader: ClassLoader, corners: ScreenCorners) {
-        installPart("桌面底栏") {
+        installPart("Launcher dock") {
             loader.loadClass("com.bbk.launcher2.ui.hotseat.NinePatchInsideBlurView")
-                .getDeclaredMethod("getHotSeatBGCornerRadius").radius("桌面底栏") { corners.card }
+                .getDeclaredMethod("getHotSeatBGCornerRadius").radius("Launcher dock") { corners.card }
         }
-        installPart("桌面单格图标") { installIconRatio(loader, corners) }
-        installPart("桌面组件、文件夹和多格图标") { FolderCornerHook.install(loader, corners) }
-        installPart("最近任务插件监听") { installRecents(loader, corners) }
+        installPart("Launcher single icons") { installIconRatio(loader, corners) }
+        installPart("Launcher widgets, folders & multi-cell icons") { FolderCornerHook.install(loader, corners) }
+        installPart("Recents plugin listener") { installRecents(loader, corners) }
     }
 
     private fun installIconRatio(loader: ClassLoader, corners: ScreenCorners) {
@@ -25,7 +25,7 @@ internal object LauncherCornerHook {
         // ItemIcon 和 SquareIcon 使用的 initFromCellWH 重载会把任意跨度写成 1×1。
         // 只在布局计算时干预，后续遮罩直接沿用已经按网格算好的半径。
         loader.loadClass("o3.b0").getDeclaredMethod("c", int, int, java.lang.Boolean.TYPE, int, int)
-            .radius("图标半径占短边比例") {
+            .radius("Icon radius ratio") {
                 corners.singleIconRatio(it.args[3] as Int, it.args[4] as Int, it.result as Float)
             }
     }
@@ -41,10 +41,10 @@ internal object LauncherCornerHook {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val plugin = param.args[0]?.javaClass?.classLoader ?: return
                 synchronized(plugins) { if (plugins.put(plugin, true) != null) return }
-                installPart("最近任务卡片") {
+                installPart("Recents cards") {
                     plugin.loadClass("com.vivo.recents.util.TaskCornerRadius")
                         .getDeclaredMethod("get", Context::class.java, Integer.TYPE)
-                        .radius("最近任务") {
+                        .radius("Recents") {
                             if (it.args[0] == null) null else corners.taskStyle(it.args[1] as Int)
                         }
                 }

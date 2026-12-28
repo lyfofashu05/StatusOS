@@ -158,7 +158,7 @@ internal class VolumeHook(loader: ClassLoader) {
                 canvas.restoreToCount(mark)
             }
             if (if (single) firstCompact else firstDraw) {
-                XposedBridge.log("VTIOS 音量绘制 " + bounds.width() + "×" + bounds.height() + "，细条=" + single)
+                XposedBridge.log("VTIOS: volume draw ${bounds.width()}×${bounds.height()}, slim=$single")
                 if (single) firstCompact = false else firstDraw = false
             }
         }
@@ -174,7 +174,7 @@ internal class VolumeHook(loader: ClassLoader) {
         // 整体透明度由原生父控件动画控制，绘制层不接受额外的颜色滤镜。
         override fun setAlpha(alpha: Int) = Unit
         override fun setColorFilter(colorFilter: ColorFilter?) = Unit
-        @Deprecated("系统不再使用透明度查询")
+        @Deprecated("System no longer queries opacity")
         override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 

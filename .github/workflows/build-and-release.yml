@@ -1,0 +1,188 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "*-*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a GitHub Release with the built APKs"
+        required: false
+        default: true
+        type: boolean
+      prerelease:
+        description: "Mark release as pre-release (auto-detected if versionName contains '-')"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK 35 and Build Tools 35.0.1
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.1"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Read app version
+        id: version
+        run: |
+          VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*"([^"]+)".*/\1/')
+          TAG="${VERSION_CODE}-${VERSION_NAME}"
+          if [[ "$VERSION_NAME" == *-* ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Detected version: $VERSION_NAME (code $VERSION_CODE, tag $TAG, prerelease=$IS_PRERELEASE)"
+
+      - name: Run unit tests and lint
+        run: ./gradlew --no-daemon testDebugUnitTest testReleaseUnitTest lintDebug lintRelease
+
+      - name: Assemble debug, release, and androidTest APKs
+        run: ./gradlew --no-daemon assembleDebug assembleRelease assembleDebugAndroidTest
+
+      - name: Verify APK manifest, entry point, and DEX
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.1"
+          for APK in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+            echo "=== Checking $APK ==="
+            test -f "$APK"
+            ENTRY=$(unzip -p "$APK" assets/xposed_init | tr -d '[:space:]')
+            echo "xposed_init: $ENTRY"
+            test "$ENTRY" = "io.github.xkkabishou.vtios.xposed.IosBarEntry"
+            "$BUILD_TOOLS/aapt2" dump badging "$APK" | head -n 5
+            "$BUILD_TOOLS/aapt2" dump xmltree "$APK" --file AndroidManifest.xml | grep -E "xposedmodule|xposedminversion|xposedsharedprefs|xposedscope|ACTION_WFC_STATUS_CHANGED"
+            unzip -l "$APK" | grep -E "classes[0-9]*\.dex"
+          done
+
+      - name: Prepare release artifacts
+        id: artifacts
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          VERSION_NAME="${{ steps.version.outputs.name }}"
+          DEBUG_APK="dist/VTIOS-${VERSION_NAME}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$DEBUG_APK"
+
+          if [[ -n "$SIGNING_KEYSTORE_BASE64" && -n "$SIGNING_STORE_PASSWORD" && -n "$SIGNING_KEY_ALIAS" ]]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
+            RELEASE_APK="dist/VTIOS-${VERSION_NAME}.apk"
+            KEY_PASS_VAR="SIGNING_STORE_PASSWORD"
+            if [[ -n "$SIGNING_KEY_PASSWORD" ]]; then
+              KEY_PASS_VAR="SIGNING_KEY_PASSWORD"
+            fi
+            "$ANDROID_HOME/build-tools/35.0.1/apksigner" sign \
+              --ks /tmp/release.keystore \
+              --ks-pass "env:SIGNING_STORE_PASSWORD" \
+              --ks-key-alias "$SIGNING_KEY_ALIAS" \
+              --key-pass "env:${KEY_PASS_VAR}" \
+              --out "$RELEASE_APK" \
+              app/build/outputs/apk/release/app-release-unsigned.apk
+            "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$RELEASE_APK"
+            rm -f /tmp/release.keystore
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/VTIOS-${VERSION_NAME}-release-unsigned.apk"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VTIOS-${{ steps.version.outputs.name }}
+          path: dist/*
+
+      - name: Upload lint and test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.run_number }}
+          path: |
+            app/build/reports/tests/**
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
+
+      - name: Publish GitHub Release
+        if: |
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION_NAME="${{ steps.version.outputs.name }}"
+          PRERELEASE="${{ steps.version.outputs.prerelease }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            if [[ "${{ inputs.prerelease }}" == "true" ]]; then
+              PRERELEASE="true"
+            fi
+          fi
+
+          NOTES_FILE=$(mktemp)
+          cat > "$NOTES_FILE" <<EOF
+          ## VTIOS ${VERSION_NAME}
+
+          ### Changes
+          - **Status bar padding**: Adapted left and right status bar padding to match the device's stock padding instead of centering the clock and trailing cluster inside wide virtual-island ears. Only shifts away when an active Atomic Island encroaches.
+          - **Full English localization**: Translated app UI, status text, Quick Settings Wi-Fi Calling tile labels, carrier status labels, dual-SIM badges (\`P\` / \`S\`), toasts, and logs to English (while keeping CN ROM carrier matching for compatibility).
+
+          ### Assets
+          EOF
+          if [[ "${{ steps.artifacts.outputs.signed }}" == "true" ]]; then
+            echo "- \`VTIOS-${VERSION_NAME}.apk\`: Signed release build (R8 minified)." >> "$NOTES_FILE"
+          else
+            echo "- \`VTIOS-${VERSION_NAME}-debug.apk\`: Ready-to-install debug-signed build." >> "$NOTES_FILE"
+            echo "- \`VTIOS-${VERSION_NAME}-release-unsigned.apk\`: R8-minified unsigned release APK (sign with your own keystore if distributing)." >> "$NOTES_FILE"
+          fi
+          echo "- \`SHA256SUMS.txt\`: SHA-256 checksums for all APKs." >> "$NOTES_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE" --prerelease="$PRERELEASE"
+          else
+            FLAGS=(--title "VTIOS ${VERSION_NAME}" --notes-file "$NOTES_FILE")
+            if [[ "$PRERELEASE" == "true" ]]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" dist/* "${FLAGS[@]}"
+          fi
+          rm -f "$NOTES_FILE"

@@ -100,7 +100,7 @@ internal object WifiCallingKickController {
                 runKickSequence(context, targetSim, stateProvider, onStateChanged, onPollFallback)
             } catch (t: Throwable) {
                 XposedBridge.log("VTIOS: WFC kick failed: $t")
-                lastResult = "拉取异常"
+                lastResult = "Failed to enable"
             } finally {
                 currentStage = 0
                 kicking.set(false)
@@ -123,9 +123,9 @@ internal object WifiCallingKickController {
         val slotIndex = targetSim.slotIndex
         XposedBridge.log("VTIOS: WFC kick stage 1 start (subId=$subId, slot=$slotIndex)")
 
-        // 先尝试“仅 Wi-Fi”，让调制解调器在蜂窝网络开启时通过 IWLAN 注册。
+        // Try "Wi-Fi Only" first so the modem registers over IWLAN while cellular is on.
         if (!WifiCallingModeOverride.apply(context, subId)) {
-            lastResult = "拉取异常"
+            lastResult = "Failed to enable"
             return
         }
         if (waitForWifiCalling(subId, stateProvider, STAGE1_WAIT_MS, onPollFallback)) {
@@ -134,10 +134,10 @@ internal object WifiCallingKickController {
             return
         }
 
-        // 切换 VoWiFi 和重置卡槽 IMS 可能中断通话，必须先确认通话状态。
+        // Toggling VoWiFi and resetting IMS may drop an active call; check call state first.
         if (!isVoiceCallIdle(context)) {
             XposedBridge.log("VTIOS: Skipping WFC stage 2 IMS reset during active voice call")
-            lastResult = "通话中跳过重新注册"
+            lastResult = "Skipped during active call"
             return
         }
 
@@ -154,7 +154,7 @@ internal object WifiCallingKickController {
         }
 
         XposedBridge.log("VTIOS: WFC kick finished without IWLAN registration (subId=$subId)")
-        lastResult = "未挂上"
+        lastResult = "Not registered"
     }
 
     @SuppressLint("MissingPermission")

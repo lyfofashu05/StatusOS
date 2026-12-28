@@ -20,7 +20,7 @@ internal object FolderCornerHook {
         val top = type.getDeclaredField("m")
         val reported = ConcurrentHashMap.newKeySet<Int>()
 
-        cell.radius("桌面卡片") { call ->
+        cell.radius("Launcher card") { call ->
             val args = call.args
             val x = args[0] as Int
             val y = args[1] as Int
@@ -35,8 +35,8 @@ internal object FolderCornerHook {
             val gapY = top.getInt(params)
             val target = corners.folder(cellPx, visible, gapX, gapY)
             if (reported.add(target)) {
-                XposedBridge.log("VTIOS 桌面网格 ${x}×$y，单元格=$cellPx 可见比例=$visible " +
-                    "留白=$gapX,$gapY 外框=$target px")
+                XposedBridge.log("VTIOS: launcher grid ${x}×$y, cell=$cellPx visible=$visible " +
+                    "gap=$gapX,$gapY radius=$target px")
             }
             target
         }

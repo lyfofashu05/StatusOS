@@ -146,7 +146,7 @@ class WifiCallingTileService : TileService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = ui.subtitle
         }
-        tile.contentDescription = "${ui.label}，${ui.subtitle}"
+        tile.contentDescription = "${ui.label}, ${ui.subtitle}"
         tile.state = when (ui.visualState) {
             WfcTileVisualState.ACTIVE,
             WfcTileVisualState.KICKING -> Tile.STATE_ACTIVE

@@ -77,23 +77,23 @@ internal class VideoBrightnessHook private constructor(private val loader: Class
         after(videoReset) { onQueue { playback.reset(); drag.clear() } }
         after(switchUser) {
             primaryUser = it.args[0] == 0
-            cancel("切换用户")
+            cancel("user switch")
             onQueue { playback.reset() }
         }
         before(input) {
             if (playback.active) observeMove(it.args[0] as? MotionEvent)
         }
         before(screenChange) {
-            if (it.args[0] != Display.STATE_ON) cancel("离开亮屏状态")
+            if (it.args[0] != Display.STATE_ON) cancel("display left ON state")
         }
-        before(modeChange) { cancel("切换亮度模式") }
+        before(modeChange) { cancel("brightness mode changed") }
         before(temporary) {
-            if ((it.args[0] as Float) in 0f..1f) cancel("系统临时调节")
+            if ((it.args[0] as Float) in 0f..1f) cancel("temporary system adjustment")
         }
         before(slider) {
             val source = it.args[1]
             if (source == IosBarConfig.SYSTEMUI_PACKAGE || source == IosBarConfig.SETTINGS_PACKAGE) {
-                cancel("系统滑杆")
+                cancel("system slider")
             }
         }
         after(autoTarget) { applyTarget(it, true) }
@@ -157,13 +157,13 @@ internal class VideoBrightnessHook private constructor(private val loader: Class
         val obj = param.thisObject
         if (screen.getInt(obj) != Display.STATE_ON || controller.getBoolean(obj) || qr.getBoolean(obj) ||
             specialScene() || !primaryUser || !config.videoBrightness()) {
-            cancel("系统或特殊亮度接管")
+            cancel("system or special brightness takeover")
             return
         }
         val automatic = auto.flag()
         if (!override) {
             val value = state.release(automatic, if (automatic) band() else null)
-            if (value != null) Log.d(TAG, "已接续，自动模式=$automatic")
+            if (value != null) Log.d(TAG, "Brightness handoff active, auto=$automatic")
             return
         }
         val name = owner.get(obj) as? String ?: ""
@@ -171,22 +171,22 @@ internal class VideoBrightnessHook private constructor(private val loader: Class
         val entry = if (started) param.getObjectExtra(ENTRY) as? Float else null
         state.sample(name, playback.contains(name), automatic, param.args[0] as Float,
             param.result as Float, drag.current(SystemClock.uptimeMillis()), entry ?: Float.NaN)
-        if (started && state.tracking) Log.d(TAG, "视频与亮度窗口已匹配")
+        if (started && state.tracking) Log.d(TAG, "Matched video playback with brightness window")
     }
 
     private fun applyTarget(param: MethodHookParam, automatic: Boolean) {
         if (!state.holding || displayId.invoke(display.get(param.thisObject)) != Display.DEFAULT_DISPLAY) return
         if (specialScene() || !config.videoBrightness()) {
-            cancel("结束普通显示")
+            cancel("left normal display mode")
             return
         }
         val value = state.target(automatic, param.result as Float, if (automatic) band() else null)
         if (value != null) param.result = value
-        else if (!state.holding) Log.d(TAG, "环境光或亮度模式已改变，系统重新接管")
+        else if (!state.holding) Log.d(TAG, "Ambient light or brightness mode changed; returning control to system")
     }
 
     private fun cancel(reason: String) {
-        if (state.holding || state.tracking) Log.d(TAG, "结束续接跟踪，$reason")
+        if (state.holding || state.tracking) Log.d(TAG, "Ending handoff tracking: $reason")
         state.clear()
         drag.clear()
     }
@@ -196,7 +196,7 @@ internal class VideoBrightnessHook private constructor(private val loader: Class
         handler.post {
             runCatching { action() }.onFailure {
                 playback.reset()
-                cancel("读取播放状态失败")
+                cancel("failed to read playback state")
                 XposedBridge.log(it)
             }
         }
@@ -225,10 +225,10 @@ internal class VideoBrightnessHook private constructor(private val loader: Class
             try {
                 hook = VideoBrightnessHook(loader)
                 hook.register()
-                XposedBridge.log("VTIOS ${BuildConfig.VERSION_NAME} 视频亮度续接已加载")
+                XposedBridge.log("VTIOS ${BuildConfig.VERSION_NAME}: video brightness continuity loaded")
             } catch (error: Throwable) {
                 hook?.hooks?.forEach { it.unhook() }
-                XposedBridge.log("VTIOS 视频亮度续接无法挂接，已撤销本项")
+                XposedBridge.log("VTIOS: failed to hook video brightness continuity; reverted")
                 XposedBridge.log(error)
             }
         }

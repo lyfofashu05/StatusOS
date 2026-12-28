@@ -87,6 +87,8 @@ object SystemUiIosBarHook {
     private val clocksHiddenForIsland = WeakHashMap<TextView, Boolean>()
     private val trackedEndLayoutListeners = WeakHashMap<View, Boolean>()
     private val trackedQsIconContainers = WeakHashMap<View, Boolean>()
+    private val stockSbPadding = WeakHashMap<View, Pair<Int, Int>>()
+    private val stockClockPadding = WeakHashMap<TextView, Pair<Int, Int>>()
     private val trackedKeyguardCarriers = WeakHashMap<TextView, Int>()
     private val keyguardCarrierOverridden = WeakHashMap<TextView, Boolean>()
     private var updatingKeyguardCarrier = false
@@ -493,12 +495,21 @@ object SystemUiIosBarHook {
             setClockHiddenForIsland(clock, false)
             return
         }
-        val baseCenterPx = clockMinLeftPx(clock.context) + clockEarWidthPx(clock) * 0.5f
+        if (currentIslandWidthPx <= 0f) {
+            clock.translationX = 0f
+            setClockHiddenForIsland(clock, false)
+            return
+        }
+        val stockLeftPx = stockStartPaddingPx(clock).toFloat()
         val ears = earsPx(clock, withIsland = true)
         val textW = Layout.getDesiredWidth(clock.text ?: "", clock.paint)
-        // 在原子岛压缩后的左侧空间内重新居中，时间放不下时淡出。
-        clock.translationX = ((ears[0] + ears[1]) * 0.5f - baseCenterPx).coerceAtMost(0f)
-        setClockHiddenForIsland(clock, textW > ears[1] - ears[0])
+        val restingLeft = clockRestingLeftInBarPx(clock).toFloat()
+        val maxRight = ears[1]
+        // Shift left only if an expanding island reaches the clock; fade out if it still cannot fit.
+        val overflow = (restingLeft + textW) - maxRight
+        val minTx = (stockLeftPx - restingLeft).coerceAtMost(0f)
+        clock.translationX = if (overflow > 0f) (-overflow).coerceAtLeast(minTx) else 0f
+        setClockHiddenForIsland(clock, textW > maxRight - minOf(stockLeftPx, restingLeft))
     }
 
     /**
@@ -806,31 +817,32 @@ object SystemUiIosBarHook {
             }
         }
 
-        // 系统状态栏已有 20 dp 外侧留白，避免在左右两端重复添加。
+        // Preserve stock status_bar_contents padding so left/right insets match the device's stock status bar.
         val sbContentsId = resolveSbContentsId(res, pkg)
         val sbContents = if (sbContentsId != 0) bar.findViewById<View>(sbContentsId) else null
-        if (sbContents != null && enabled) {
-            val targetPadDp = if (isKeyguard) 22 else 2
-            val padPx = dpToPx(ctx, targetPadDp.toFloat())
-            // 顶部和锁屏状态栏的右侧留白统一由 layoutEndGroup 计算。
-            sbContents.setPaddingRelative(
-                padPx,
-                sbContents.paddingTop,
-                sbContents.paddingEnd,
-                sbContents.paddingBottom
-            )
-            if (systemIcons != null) {
-                if (trackedEndLayoutListeners.put(systemIcons, true) == null) {
-                    systemIcons.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                        layoutEndGroup(bar, config)
+        if (sbContents != null) {
+            val stockPad = rememberStockSbPadding(sbContents)
+            if (enabled) {
+                if (systemIcons != null) {
+                    if (trackedEndLayoutListeners.put(systemIcons, true) == null) {
+                        systemIcons.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                            layoutEndGroup(bar, config)
+                        }
                     }
-                }
-                if (trackedEndLayoutListeners.put(bar, true) == null) {
-                    bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                        layoutEndGroup(bar, config)
+                    if (trackedEndLayoutListeners.put(bar, true) == null) {
+                        bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                            layoutEndGroup(bar, config)
+                        }
                     }
+                    systemIcons.post { layoutEndGroup(bar, config) }
                 }
-                systemIcons.post { layoutEndGroup(bar, config) }
+            } else if (sbContents.paddingStart != stockPad.first || sbContents.paddingEnd != stockPad.second) {
+                sbContents.setPaddingRelative(
+                    stockPad.first,
+                    sbContents.paddingTop,
+                    stockPad.second,
+                    sbContents.paddingBottom
+                )
             }
         }
 
@@ -887,12 +899,6 @@ object SystemUiIosBarHook {
                 carrier.typeface = Typeface.create(Typeface.DEFAULT, 600, false)
                 carrier.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f * config.getScaleFactor())
                 carrier.gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                (carrier.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
-                    if (mlp.marginStart != 0) {
-                        mlp.marginStart = 0
-                        carrier.layoutParams = mlp
-                    }
-                }
             }
         }
     }
@@ -902,14 +908,15 @@ object SystemUiIosBarHook {
         val ctx = clock.context
         val res = clock.resources
         val pkg = ctx.packageName
+        val stockPad = rememberStockClockPadding(clock)
 
-        // 保留当前系统字体，使用 650 字重和等宽数字。
+        // Keep the system typeface with weight 650 and tabular numerals.
         clock.typeface = Typeface.create(Typeface.DEFAULT, 650, false)
         clock.fontFeatureSettings = "tnum"
         clock.letterSpacing = -0.01f
         clock.includeFontPadding = false
         clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, config.getClockSizeDp() * config.getScaleFactor())
-        clock.gravity = Gravity.CENTER
+        clock.gravity = Gravity.START or Gravity.CENTER_VERTICAL
 
         val currentText = clock.text
         if (!currentText.isNullOrEmpty()) {
@@ -933,15 +940,16 @@ object SystemUiIosBarHook {
             }
         }
 
-        // 以虚拟岛左侧可用区域的中心定位时间。
+        // Keep clock flush with the stock start padding instead of centering in a wide virtual ear.
         if (config.isHideNotificationIcons()) {
-            val virtualEarWidthPx = clockEarWidthPx(clock)
             val lp = clock.layoutParams
-            if (lp != null && lp.width != virtualEarWidthPx) {
-                lp.width = virtualEarWidthPx
+            if (lp != null && lp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
                 clock.layoutParams = lp
             }
-            clock.setPaddingRelative(0, 0, 0, 0)
+            if (clock.paddingStart != stockPad.first || clock.paddingEnd != 0) {
+                clock.setPaddingRelative(stockPad.first, clock.paddingTop, 0, clock.paddingBottom)
+            }
 
             val exceptCapsuleId = res.getIdentifier("status_bar_start_side_except_capsule", "id", pkg)
             val exceptHeadsUpId = res.getIdentifier("status_bar_start_side_except_heads_up", "id", pkg)
@@ -957,6 +965,8 @@ object SystemUiIosBarHook {
                 if (p.id == exceptHeadsUpId) break
                 p = p.parent
             }
+        } else if (clock.paddingStart != stockPad.first || clock.paddingEnd != stockPad.second) {
+            clock.setPaddingRelative(stockPad.first, clock.paddingTop, stockPad.second, clock.paddingBottom)
         }
         applyIslandAvoidanceForClock(clock, config)
     }
@@ -1107,16 +1117,47 @@ object SystemUiIosBarHook {
             IosBatteryDrawer.measureWidthPx(density, scale)
         }
 
-    private fun clockMinLeftPx(context: Context): Int = dpToPx(context, 22f)
+    private fun rememberStockSbPadding(sbContents: View): Pair<Int, Int> =
+        synchronized(stockSbPadding) {
+            stockSbPadding.getOrPut(sbContents) { sbContents.paddingStart to sbContents.paddingEnd }
+        }
 
-    /** 按原子岛收起时的左侧可用区域中心计算时钟框宽度。 */
-    private fun clockEarWidthPx(clock: View): Int {
-        val ears = earsPx(clock, withIsland = false)
-        val centerPx = (ears[0] + ears[1]) * 0.5f
-        return (2f * (centerPx - clockMinLeftPx(clock.context))).roundToInt().coerceAtLeast(0)
+    private fun rememberStockClockPadding(clock: TextView): Pair<Int, Int> =
+        synchronized(stockClockPadding) {
+            stockClockPadding.getOrPut(clock) { clock.paddingStart to clock.paddingEnd }
+        }
+
+    private fun stockStartPaddingPx(clock: View): Int {
+        var total = 0
+        var p: Any? = clock
+        while (p is View) {
+            total += synchronized(stockSbPadding) { stockSbPadding[p]?.first } ?: p.paddingStart
+            if (p.javaClass.name == CLS_PHONE_STATUS_BAR_VIEW ||
+                p.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW
+            ) {
+                break
+            }
+            p = p.parent
+        }
+        return total
     }
 
-    /** 按屏幕挖孔和当前原子岛宽度为状态栏两侧留出空间。 */
+    private fun clockRestingLeftInBarPx(clock: View): Int {
+        var left = clock.left
+        var p = clock.parent
+        while (p is View) {
+            if (p.javaClass.name == CLS_PHONE_STATUS_BAR_VIEW ||
+                p.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW
+            ) {
+                break
+            }
+            left += p.left
+            p = p.parent
+        }
+        return left
+    }
+
+    /** Compute left/right status bar bounds around the camera cutout and active island. */
     private fun earsPx(view: View, withIsland: Boolean): FloatArray {
         val dm = view.resources.displayMetrics
         val w = dm.widthPixels
@@ -1155,9 +1196,9 @@ object SystemUiIosBarHook {
     }
 
     /**
-     * 依据可用区域和实际绘制宽度布置网络图标组与电池。
-     * 父容器动画可能同时平移 200 px 和缩小至 0.6 倍，所以不读取屏幕动画坐标。
-     * 原子岛展开时逐步释放网络区，最窄时电池停靠在距右侧 18 pt 处。
+     * Positions the trailing network cluster and battery flush with the device's stock right padding.
+     * Avoids reading animated screen coordinates and only shifts outward when an expanding island
+     * encroaches on the trailing group.
      */
     private fun layoutEndGroup(bar: ViewGroup, config: HookConfig) {
         if (!config.isEnabled()) return
@@ -1178,6 +1219,7 @@ object SystemUiIosBarHook {
         val batteryW = batteryView.width.toFloat()
         if (batteryW <= 0f) return
 
+        val stockPad = rememberStockSbPadding(sbContents)
         val cluster = systemIcons.findViewWithTag<IosNetworkClusterView>(TAG_CLUSTER)
         val isTopBar = cluster == null || (synchronized(clusterIsTopBar) { clusterIsTopBar[cluster] } ?: true)
         val islandActive = isTopBar && currentIslandWidthPx > 0f
@@ -1185,10 +1227,11 @@ object SystemUiIosBarHook {
         val isPortrait = dm.heightPixels >= dm.widthPixels
         val ears = earsPx(sbContents, withIsland = islandActive)
         val barRight = (bar.width - bar.paddingEnd).toFloat()
+        val stockRight = barRight - stockPad.second.coerceAtLeast(0)
         val maxExtraShift = if (!isKeyguard && islandActive) (ears[3] - barRight).coerceAtLeast(0f) else 0f
 
         val clusterBudgetPx = if (islandActive) {
-            (minOf(ears[3], barRight + maxExtraShift) - ears[2] - batteryW).roundToInt().coerceAtLeast(0)
+            (maxOf(ears[3], stockRight) - ears[2] - batteryW).roundToInt().coerceAtLeast(0)
         } else {
             Int.MAX_VALUE
         }
@@ -1204,8 +1247,11 @@ object SystemUiIosBarHook {
             0f
         }
 
-        // 横屏中央没有岛时按右侧 18 pt 留白定位，避免在半屏宽的可用区中居中。
-        val earStart = if (isPortrait || islandActive) ears[2] else (ears[3] - (drawnClusterW + batteryW)).coerceAtLeast(ears[2])
+        val earStart = if (isPortrait || islandActive) {
+            ears[2]
+        } else {
+            (stockRight - (drawnClusterW + batteryW)).coerceAtLeast(ears[2])
+        }
         val placement = IosStatusRules.resolveTrailingGroupPlacement(
             earStartPx = earStart,
             earEndPx = ears[3],
@@ -1213,7 +1259,8 @@ object SystemUiIosBarHook {
             batteryWidthPx = batteryW,
             drawnClusterWidthPx = drawnClusterW,
             fullClusterWidthPx = fullClusterW,
-            maxExtraRightShiftPx = maxExtraShift
+            maxExtraRightShiftPx = maxExtraShift,
+            stockPaddingEndPx = stockPad.second
         )
 
         if (sbContents.paddingEnd != placement.paddingEndPx) {

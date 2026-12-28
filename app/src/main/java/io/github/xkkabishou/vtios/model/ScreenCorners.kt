@@ -5,8 +5,8 @@ import kotlin.math.roundToInt
 /** 使用显示器和宿主同一坐标系的像素值，防止显示缩放后把屏幕半径再乘一次密度。 */
 class ScreenCorners(val panel: Int, val shortSide: Int, val density: Float) {
     init {
-        require(panel > 0 && panel <= shortSide / 2) { "无效的屏幕圆角或短边" }
-        require(density.isFinite() && density > 0f) { "无效的显示密度" }
+        require(panel > 0 && panel <= shortSide / 2) { "Invalid screen corner radius or short side" }
+        require(density.isFinite() && density > 0f) { "Invalid display density" }
     }
 
     // 通知、底栏和设置分组采用 8 dp 层间距。展开音量面板中的控件再向内收 4 dp。
@@ -74,12 +74,12 @@ class ScreenCorners(val panel: Int, val shortSide: Int, val density: Float) {
 
         /** 控制中心共用一个半径。单格取半宽，长条自然成为胶囊，组合卡片保留圆角矩形。 */
         fun tileRadius(singleTileWidth: Int): Int {
-            require(singleTileWidth > 0) { "控制中心单格宽度无效" }
+            require(singleTileWidth > 0) { "Invalid Control Center single tile width" }
             return singleTileWidth / 2
         }
 
         fun fromDisplay(radii: List<Int>, shortSide: Int, density: Float): ScreenCorners {
-            require(radii.size == 4 && radii.all { it == radii.first() }) { "屏幕四角不完整或半径不同：$radii" }
+            require(radii.size == 4 && radii.all { it == radii.first() }) { "Incomplete or mismatched screen corner radii: $radii" }
             return ScreenCorners(radii.first(), shortSide, density)
         }
     }

@@ -21,7 +21,7 @@ class StatusMigrationTest {
     @Test fun emptyAndSingleSimHeadersUseNoDualSimBadge() {
         val empty = NetworkDisplayState()
         assertNull(Rules.resolveVisibleRatLabel(empty))
-        assertEquals(ControlCenterRow(ControlCenterLeadingIcon.NONE, null, null, "无 SIM 卡"),
+        assertEquals(ControlCenterRow(ControlCenterLeadingIcon.NONE, null, null, "No SIM"),
             Rules.resolveControlCenterRows(empty).single())
         val row = Rules.resolveControlCenterRows(empty.copy(sims = listOf(secondary))).single()
         assertNull(row.badge)
@@ -42,7 +42,7 @@ class StatusMigrationTest {
         val second = secondary.copy(wifiCallingMode = WifiCallingMode.WIFI)
         val state = NetworkDisplayState(airplaneMode = true, sims = listOf(second, first))
         val rows = Rules.resolveControlCenterRows(state)
-        assertEquals(listOf("主号", "副号"), rows.map { it.badge })
+        assertEquals(listOf("P", "S"), rows.map { it.badge })
         assertEquals(listOf(ControlCenterLeadingIcon.AIRPLANE, ControlCenterLeadingIcon.NONE),
             rows.map { it.leadingIcon })
         assertEquals(listOf("运营商甲 Wi-Fi", "运营商乙 Wi-Fi"), rows.map { it.text })
@@ -59,7 +59,7 @@ class StatusMigrationTest {
         assertNull(Rules.resolveKeyguardWifiCallingText(null))
         val unknown = primary.copy(wifiCallingMode = WifiCallingMode.WIFI, homeCarrierName = "卡 1")
         assertEquals("Wi-Fi", Rules.resolveKeyguardWifiCallingText(unknown))
-        assertEquals("使用蜂窝数据", Rules.resolveKeyguardWifiCallingText(
+        assertEquals("using Cellular Data", Rules.resolveKeyguardWifiCallingText(
             unknown.copy(wifiCallingMode = WifiCallingMode.CELLULAR_DATA)))
     }
 
@@ -72,10 +72,11 @@ class StatusMigrationTest {
 
     @Test fun wifiCallingTileShowsConnectionStateWithoutCarrierName() {
         val pending = WifiCallingTileState(targetSubId = 2, carrierLabel = "无服务", synced = true)
-        assertEquals("等待 Wi-Fi", Rules.resolveWifiCallingTileUi(pending).subtitle)
-        assertEquals("点此拉取", Rules.resolveWifiCallingTileUi(pending.copy(wifiConnected = true)).subtitle)
-        assertEquals("已连接", Rules.resolveWifiCallingTileUi(pending.copy(active = true, carrierLabel = "")).subtitle)
-        assertEquals("拉取异常", Rules.resolveWifiCallingTileUi(pending.copy(lastResult = "注册异常")).label)
+        assertEquals("Waiting for Wi-Fi", Rules.resolveWifiCallingTileUi(pending).subtitle)
+        assertEquals("Tap to enable", Rules.resolveWifiCallingTileUi(pending.copy(wifiConnected = true)).subtitle)
+        assertEquals("Connected", Rules.resolveWifiCallingTileUi(pending.copy(active = true, carrierLabel = "")).subtitle)
+        assertEquals("Error", Rules.resolveWifiCallingTileUi(pending.copy(lastResult = "注册异常")).label)
+        assertEquals("Error", Rules.resolveWifiCallingTileUi(pending.copy(lastResult = "Failed to enable")).label)
         val registered = secondary.copy(wifiCallingMode = WifiCallingMode.WIFI)
         assertEquals(registered, Rules.selectWifiCallingTargetSim(listOf(primary, registered), setOf(2)))
     }

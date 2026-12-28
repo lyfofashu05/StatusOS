@@ -43,7 +43,7 @@ class HookConfig {
 
     // 控制中心与通知会缓存轮廓。进程启动时读一次，避免拖动音量时反复访问偏好文件。
     fun surfaceOptions(): SurfaceOptions {
-        val current = checkNotNull(refreshIfNeeded()) { "无法读取 VTIOS 共享设置" }
+        val current = checkNotNull(refreshIfNeeded()) { "Unable to read VTIOS shared preferences" }
         return SurfaceOptions(
             current.getBoolean(IosBarConfig.KEY_IOS_VOLUME, IosBarConfig.DEFAULT_IOS_VOLUME),
             current.getBoolean(IosBarConfig.KEY_UNIFIED_CORNERS, IosBarConfig.DEFAULT_UNIFIED_CORNERS),
@@ -52,7 +52,7 @@ class HookConfig {
     }
 
     fun videoBrightness(): Boolean =
-        checkNotNull(refreshIfNeeded()) { "无法读取 VTIOS 亮度续接设置" }
+        checkNotNull(refreshIfNeeded()) { "Unable to read VTIOS brightness continuity preferences" }
             .getBoolean(IosBarConfig.KEY_VIDEO_BRIGHTNESS, IosBarConfig.DEFAULT_VIDEO_BRIGHTNESS)
 
     fun isEnabled(): Boolean =

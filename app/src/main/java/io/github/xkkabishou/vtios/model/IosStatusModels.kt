@@ -298,8 +298,9 @@ object IosStatusRules {
     }
 
     /**
-     * 控制中心和锁屏在 Wi-Fi 通话时显示归属运营商与 Wi-Fi，跨卡通话时显示归属运营商与“使用蜂窝数据”。
-     * 其余情况根据蜂窝状态显示当前运营商或“无服务”。
+     * Format carrier text for Control Center and lock screen.
+     * Shows "<carrier> Wi-Fi" for Wi-Fi calling, "<carrier> using Cellular Data" for cross-SIM backup calling,
+     * and "No Service" when out of service.
      */
     fun formatControlCenterCarrier(sim: SimSignalState): String {
         val networkBase = stripWifiCallingSuffix(sim.carrierName)
@@ -309,15 +310,15 @@ object IosStatusRules {
             ?: networkBase
         return when (sim.wifiCallingMode) {
             WifiCallingMode.WIFI -> if (wfcBase != null) "$wfcBase Wi-Fi" else "Wi-Fi"
-            WifiCallingMode.CELLULAR_DATA -> if (wfcBase != null) "$wfcBase 使用蜂窝数据" else "使用蜂窝数据"
+            WifiCallingMode.CELLULAR_DATA -> if (wfcBase != null) "$wfcBase using Cellular Data" else "using Cellular Data"
             WifiCallingMode.NONE -> {
-                if (!sim.inService || networkBase == null) "无服务" else networkBase
+                if (!sim.inService || networkBase == null) "No Service" else networkBase
             }
         }
     }
 
     /**
-     * 锁屏上仅在 [sim] 使用 Wi-Fi 或跨卡备用通话时提供新标签，其他情况返回 null 以保留系统显示。
+     * Returns an override label for the lock screen only when [sim] is registered over Wi-Fi or cross-SIM calling.
      */
     fun resolveKeyguardWifiCallingText(sim: SimSignalState?): String? {
         if (sim == null || sim.wifiCallingMode == WifiCallingMode.NONE) return null
@@ -325,7 +326,7 @@ object IosStatusRules {
     }
 
     /**
-     * 磁贴只选择开启了 Wi-Fi 通话的 SIM 卡，优先处理尚未注册的卡，其次选择已通过 Wi-Fi 或跨卡注册的卡，最后再按启用状态选择。
+     * Select a SIM with Wi-Fi Calling enabled, preferring unregistered lines first, then active ones.
      */
     fun selectWifiCallingTargetSim(
         sims: List<SimSignalState>,
@@ -338,22 +339,22 @@ object IosStatusRules {
     }
 
     /**
-     * OriginOS 7 的单格磁贴只显示主标题，因此把注册进度和失败原因写入短标题，副标题保留详情。
-     * 磁贴亮起表示 [WifiCallingTileState.forced] 已启用，实时注册状态由文字说明。
+     * Build the Quick Settings tile label and subtitle.
+     * Single-cell OriginOS 7 tiles display only the main label, so progress/error states use short titles.
      */
     fun resolveWifiCallingTileUi(state: WifiCallingTileState): WfcTilePresentation {
-        val defaultTitle = "Wi-Fi 通话"
+        val defaultTitle = "Wi-Fi Calling"
         if (state.kicking) {
-            val label = if (state.kickStage >= 2) "重新注册…" else "正在拉取…"
+            val label = if (state.kickStage >= 2) "Re-registering…" else "Enabling…"
             return WfcTilePresentation(WfcTileVisualState.KICKING, label, label)
         }
         val switchState = if (state.forced) WfcTileVisualState.ACTIVE else WfcTileVisualState.INACTIVE
         if (state.active && !state.hasUnregisteredWfcSim) {
-            val sub = state.carrierLabel.trim().ifEmpty { "已连接" }
+            val sub = state.carrierLabel.trim().ifEmpty { "Connected" }
             return WfcTilePresentation(switchState, defaultTitle, sub)
         }
         if (state.targetSubId < 0) {
-            val sub = if (state.synced) "未启用" else "点此拉取"
+            val sub = if (state.synced) "Disabled" else "Tap to enable"
             val visual = if (state.synced) WfcTileVisualState.UNAVAILABLE else WfcTileVisualState.INACTIVE
             return WfcTilePresentation(visual, defaultTitle, sub)
         }
@@ -361,21 +362,21 @@ object IosStatusRules {
         if (state.lastResult.isNotBlank()) {
             val res = state.lastResult.trim()
             val shortLabel = when {
-                res.contains("通话") -> "通话中跳过"
-                res.contains("异常") -> "拉取异常"
-                else -> "未挂上"
+                res.contains("call", ignoreCase = true) || res.contains("通话") -> "In-call skip"
+                res.contains("fail", ignoreCase = true) || res.contains("error", ignoreCase = true) || res.contains("异常") -> "Error"
+                else -> "Not registered"
             }
             return WfcTilePresentation(switchState, shortLabel, res)
         }
         if (!state.wifiConnected) {
-            val sub = if (carrier.isNotEmpty()) "$carrier · 待联网" else "等待 Wi-Fi"
-            return WfcTilePresentation(switchState, "待连 Wi-Fi", sub)
+            val sub = if (carrier.isNotEmpty()) "$carrier · No Wi-Fi" else "Waiting for Wi-Fi"
+            return WfcTilePresentation(switchState, "No Wi-Fi", sub)
         }
-        val sub = if (carrier.isNotEmpty()) "$carrier · 未注册" else "点此拉取"
+        val sub = if (carrier.isNotEmpty()) "$carrier · Not registered" else "Tap to enable"
         return WfcTilePresentation(switchState, defaultTitle, sub)
     }
 
-    /** 数据卡排在首行。飞行模式下如有卡已注册 Wi-Fi 通话，仍在飞机图标旁显示该卡。 */
+    /** Data SIM is placed on row 1. In airplane mode, SIMs with active Wi-Fi calling stay visible beside the airplane glyph. */
     fun resolveControlCenterRows(state: NetworkDisplayState): List<ControlCenterRow> {
         val ordered = orderSimsForIos(state.sims).take(2)
         val dual = ordered.size >= 2
@@ -384,7 +385,7 @@ object IosStatusRules {
                 if (sim.wifiCallingMode != WifiCallingMode.NONE) index to sim else null
             }
             if (activeWfc.isEmpty()) {
-                return listOf(ControlCenterRow(ControlCenterLeadingIcon.AIRPLANE, null, null, "飞行模式"))
+                return listOf(ControlCenterRow(ControlCenterLeadingIcon.AIRPLANE, null, null, "Airplane Mode"))
             }
             return activeWfc.mapIndexed { rowIdx, (simIdx, sim) ->
                 ControlCenterRow(
@@ -396,7 +397,7 @@ object IosStatusRules {
             }
         }
         if (ordered.isEmpty()) {
-            return listOf(ControlCenterRow(ControlCenterLeadingIcon.NONE, null, null, "无 SIM 卡"))
+            return listOf(ControlCenterRow(ControlCenterLeadingIcon.NONE, null, null, "No SIM"))
         }
         return ordered.mapIndexed { i, sim ->
             ControlCenterRow(
@@ -533,8 +534,9 @@ object IosStatusRules {
     }
 
     /**
-     * 只用布局边界和可用区间计算网络区与电池的位置。
-     * 父容器的平移和缩放会改变 getLocationOnScreen 的结果，把动画坐标写回 paddingEnd 会将电池挤到岛下。
+     * Computes trailing network cluster and battery placement using layout bounds and stock right padding.
+     * In the idle state, preserves [stockPaddingEndPx] instead of centering inside the right ear.
+     * When an active island narrows the space, shifts right only as needed up to [earEndPx].
      */
     fun resolveTrailingGroupPlacement(
         earStartPx: Float,
@@ -543,14 +545,14 @@ object IosStatusRules {
         batteryWidthPx: Float,
         drawnClusterWidthPx: Float,
         fullClusterWidthPx: Float = drawnClusterWidthPx,
-        maxExtraRightShiftPx: Float = 0f
+        maxExtraRightShiftPx: Float = 0f,
+        stockPaddingEndPx: Int = 0
     ): TrailingGroupPlacement {
         val drawnGroupW = drawnClusterWidthPx.coerceAtLeast(0f) + batteryWidthPx.coerceAtLeast(0f)
-        val refGroupW = maxOf(drawnClusterWidthPx, fullClusterWidthPx).coerceAtLeast(0f) + batteryWidthPx.coerceAtLeast(0f)
-        val idealRight = (earStartPx + earEndPx + refGroupW) * 0.5f
-        val clampedRight = minOf(idealRight, earEndPx)
-        val minClearRight = minOf(earStartPx + drawnGroupW, earEndPx)
-        val targetRight = maxOf(clampedRight, minClearRight)
+        val stockRight = barRightPx - stockPaddingEndPx.coerceAtLeast(0)
+        val maxRight = maxOf(stockRight, earEndPx)
+        val minClearRight = minOf(earStartPx + drawnGroupW, maxRight)
+        val targetRight = maxOf(stockRight, minClearRight)
         val paddingEnd = kotlin.math.round(barRightPx - targetRight).toInt().coerceAtLeast(0)
         val extraShift = (targetRight - barRightPx).coerceIn(0f, maxExtraRightShiftPx.coerceAtLeast(0f))
         return TrailingGroupPlacement(paddingEndPx = paddingEnd, extraBatteryShiftPx = extraShift)
@@ -561,7 +563,7 @@ object IosStatusRules {
     private const val IOS_TRAILING_INSET_PT = 18f
     private const val IOS_ISLAND_GAP_PT = 8f
     private const val IOS_VIRTUAL_ISLAND_PT = 125f
-    private val SIM_BADGES = arrayOf("主号", "副号")
+    private val SIM_BADGES = arrayOf("P", "S")
     private val GENERIC_SIM_PLACEHOLDER_REGEX = Regex("^(?:SIM|CARD|卡)\\s*[1-3]$", RegexOption.IGNORE_CASE)
     private val WFC_SUFFIX_REGEX = Regex(
         "\\s+(?:Wi-?Fi\\s*Calling|Wi-?Fi\\s*Call|Wi-?Fi|WLAN\\s*Calling|WLAN\\s*Call|WLAN\\s*通话|WLAN|using\\s+Cellular\\s+Data|使用蜂窝数据)$",

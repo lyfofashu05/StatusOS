@@ -83,6 +83,6 @@ internal class ControlGlyph(kind: Glyph, private val side: Int) : Drawable() {
         invalidateSelf()
     }
 
-    @Deprecated("图案保留透明区域")
+    @Deprecated("Glyph preserves transparent regions")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 }

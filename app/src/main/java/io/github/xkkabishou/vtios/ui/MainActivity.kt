@@ -53,18 +53,18 @@ class MainActivity : AppCompatActivity() {
     private fun renderStatus() {
         val active = ModuleStatus.isModuleActive()
         val version = ModuleStatus.getActiveVersion().ifBlank { BuildConfig.VERSION_NAME }
-        binding.tvStatusTitle.text = if (active) "框架已连接 · v$version" else "模块未启用 · v$version"
+        binding.tvStatusTitle.text = if (active) "Framework active · v$version" else "Module not enabled · v$version"
         binding.tvStatusTitle.setTextColor(getColor(if (active) R.color.positive else R.color.secondary))
         binding.tvStatusSub.text = when {
-            !active -> "请在 Vector 或 LSPosed 中启用模块，勾选系统界面、桌面和设置。"
-            !prefs.isWorldReadableActive -> "无法共享设置，请检查模块作用域。"
-            else -> "建议勾选系统界面、桌面和设置"
+            !active -> "Enable this module in Vector or LSPosed and select System UI, Launcher, and Settings."
+            !prefs.isWorldReadableActive -> "Unable to share preferences. Please check the module scope."
+            else -> "Recommended scope: System UI, Launcher, and Settings"
         }
     }
 
     private fun renderCorners(enabled: Boolean) {
         val corners = if (enabled) runCatching { DisplayCorners.read(this) }
-            .onFailure { Log.e("VTIOS", "读取内屏圆角失败", it) }.getOrNull() else null
+            .onFailure { Log.e("VTIOS", "Failed to read display corner radii", it) }.getOrNull() else null
         binding.cornerSummary.text = when {
             !enabled -> getString(R.string.corners_disabled)
             corners == null -> getString(R.string.corners_unavailable)
@@ -156,12 +156,12 @@ class MainActivity : AppCompatActivity() {
                         done
                     """.trimIndent()
                     Runtime.getRuntime().exec(arrayOf("su", "-c", command)).waitFor() == 0
-                }.onFailure { Log.e("VTIOS", "重启界面失败", it) }.getOrDefault(false)
+                }.onFailure { Log.e("VTIOS", "Failed to restart UI", it) }.getOrDefault(false)
                 if (!ok) {
                     runOnUiThread {
                         Toast.makeText(
                             this,
-                            "界面未能全部重启，请检查 VTIOS 的 Root 权限",
+                            "Could not restart all UI processes. Please check Root permission for VTIOS.",
                             Toast.LENGTH_LONG
                         ).show()
                     }

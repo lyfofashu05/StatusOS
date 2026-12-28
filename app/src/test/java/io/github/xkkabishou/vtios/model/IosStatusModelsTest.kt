@@ -288,7 +288,7 @@ class IosStatusModelsTest {
         assertTrue(IosStatusRules.isEmergencyOrNoServiceLabel("只能拨打紧急呼救电话"))
         assertTrue(IosStatusRules.isEmergencyOrNoServiceLabel("Emergency calls only"))
         assertFalse(IosStatusRules.isEmergencyOrNoServiceLabel("中国电信"))
-        assertEquals("无服务", IosStatusRules.formatControlCenterCarrier(emergency))
+        assertEquals("No Service", IosStatusRules.formatControlCenterCarrier(emergency))
         assertFalse(IosStatusRules.isSimEffectivelyInService(emergency))
 
         val normal = emergency.copy(carrierName = "中国电信")
@@ -436,14 +436,14 @@ class IosStatusModelsTest {
         val preSuffixed = oosWfc.copy(carrierName = "T-Mobile Wi-Fi Calling")
         assertEquals("T-Mobile Wi-Fi", IosStatusRules.formatControlCenterCarrier(preSuffixed))
 
-        // 跨卡备用通话。
+        // Cross-SIM backup calling.
         val crossSim = oosWfc.copy(wifiCallingMode = WifiCallingMode.CELLULAR_DATA)
-        assertEquals("T-Mobile 使用蜂窝数据", IosStatusRules.formatControlCenterCarrier(crossSim))
-        assertEquals("T-Mobile 使用蜂窝数据", IosStatusRules.resolveKeyguardWifiCallingText(crossSim))
+        assertEquals("T-Mobile using Cellular Data", IosStatusRules.formatControlCenterCarrier(crossSim))
+        assertEquals("T-Mobile using Cellular Data", IosStatusRules.resolveKeyguardWifiCallingText(crossSim))
 
-        // 无蜂窝服务且 Wi-Fi 通话掉线时恢复“无服务”，并移除锁屏名称覆盖。
+        // Restore "No Service" and remove keyguard override when Wi-Fi Calling drops with no cellular service.
         val oosNoWfc = oosWfc.copy(wifiCallingMode = WifiCallingMode.NONE)
-        assertEquals("无服务", IosStatusRules.formatControlCenterCarrier(oosNoWfc))
+        assertEquals("No Service", IosStatusRules.formatControlCenterCarrier(oosNoWfc))
         assertNull(IosStatusRules.resolveKeyguardWifiCallingText(oosNoWfc))
     }
 
@@ -470,34 +470,34 @@ class IosStatusModelsTest {
             wifiCallingMode = WifiCallingMode.WIFI
         )
 
-        // 普通双卡布局的第一行显示数据卡，第二行显示开启 Wi-Fi 通话的副卡。
+        // Row 1 shows data SIM, row 2 shows secondary SIM with Wi-Fi Calling.
         val normalRows = IosStatusRules.resolveControlCenterRows(
             NetworkDisplayState(airplaneMode = false, wifiConnected = true, wifiLevel = 3, sims = listOf(ctcc, tmoWfc))
         )
         assertEquals(2, normalRows.size)
         assertEquals(ControlCenterLeadingIcon.SIGNAL_BARS, normalRows[0].leadingIcon)
-        assertEquals("主号", normalRows[0].badge)
+        assertEquals("P", normalRows[0].badge)
         assertEquals("中国电信", normalRows[0].text)
         assertEquals(ControlCenterLeadingIcon.SIGNAL_BARS, normalRows[1].leadingIcon)
-        assertEquals("副号", normalRows[1].badge)
+        assertEquals("S", normalRows[1].badge)
         assertEquals("T-Mobile Wi-Fi", normalRows[1].text)
 
-        // 飞行模式下没有活动的 Wi-Fi 通话，只显示飞机图标与“飞行模式”。
+        // Airplane mode with no active Wi-Fi Calling shows airplane glyph + "Airplane Mode".
         val airplanePlain = IosStatusRules.resolveControlCenterRows(
             NetworkDisplayState(airplaneMode = true, wifiConnected = false, sims = listOf(ctcc))
         )
         assertEquals(1, airplanePlain.size)
         assertEquals(ControlCenterLeadingIcon.AIRPLANE, airplanePlain[0].leadingIcon)
         assertNull(airplanePlain[0].badge)
-        assertEquals("飞行模式", airplanePlain[0].text)
+        assertEquals("Airplane Mode", airplanePlain[0].text)
 
-        // 飞行模式下副卡已注册 Wi-Fi 通话，在飞机图标旁显示副号及其运营商。
+        // Airplane mode with active Wi-Fi Calling keeps the secondary SIM beside the airplane glyph.
         val airplaneWfc = IosStatusRules.resolveControlCenterRows(
             NetworkDisplayState(airplaneMode = true, wifiConnected = true, wifiLevel = 3, sims = listOf(ctcc, tmoWfc))
         )
         assertEquals(1, airplaneWfc.size)
         assertEquals(ControlCenterLeadingIcon.AIRPLANE, airplaneWfc[0].leadingIcon)
-        assertEquals("副号", airplaneWfc[0].badge)
+        assertEquals("S", airplaneWfc[0].badge)
         assertEquals("T-Mobile Wi-Fi", airplaneWfc[0].text)
     }
 
@@ -524,14 +524,11 @@ class IosStatusModelsTest {
             wifiCallingMode = WifiCallingMode.NONE
         )
 
-        // 即使卡槽 0 是数据卡，也要选中开启 Wi-Fi 通话的那张卡。
         assertEquals(
             tmoUnregistered,
             IosStatusRules.selectWifiCallingTargetSim(listOf(ctcc, tmoUnregistered), setOf(12))
         )
-        // 两张卡都未启用 Wi-Fi 通话时返回 null。
         assertNull(IosStatusRules.selectWifiCallingTargetSim(listOf(ctcc, tmoUnregistered), emptySet()))
-        // 优先处理已开启 Wi-Fi 通话但尚未注册的卡。
         val ctccActiveWfc = ctcc.copy(wifiCallingMode = WifiCallingMode.WIFI)
         assertEquals(
             tmoUnregistered,
@@ -545,40 +542,36 @@ class IosStatusModelsTest {
             WifiCallingTileState(kicking = true, kickStage = 1, targetSubId = 12, carrierLabel = "T-Mobile", synced = true)
         )
         assertEquals(WfcTileVisualState.KICKING, kicking1.visualState)
-        assertEquals("正在拉取…", kicking1.label)
-        assertEquals("正在拉取…", kicking1.subtitle)
+        assertEquals("Enabling…", kicking1.label)
+        assertEquals("Enabling…", kicking1.subtitle)
 
         val kicking2 = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(kicking = true, kickStage = 2, targetSubId = 12, carrierLabel = "T-Mobile", synced = true)
         )
         assertEquals(WfcTileVisualState.KICKING, kicking2.visualState)
-        assertEquals("重新注册…", kicking2.label)
-        assertEquals("重新注册…", kicking2.subtitle)
+        assertEquals("Re-registering…", kicking2.label)
+        assertEquals("Re-registering…", kicking2.subtitle)
 
-        // 磁贴的亮起状态应与“仅 Wi-Fi”开关 forced 一致。
         val active = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(active = true, targetSubId = 12, carrierLabel = "T-Mobile Wi-Fi", wifiConnected = true, synced = true, forced = true)
         )
         assertEquals(WfcTileVisualState.ACTIVE, active.visualState)
-        assertEquals("Wi-Fi 通话", active.label)
+        assertEquals("Wi-Fi Calling", active.label)
         assertEquals("T-Mobile Wi-Fi", active.subtitle)
 
-        // 已注册但未强制“仅 Wi-Fi”时，显示注册状态并保持开关关闭。
         val registeredNotForced = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(active = true, targetSubId = 12, carrierLabel = "T-Mobile Wi-Fi", wifiConnected = true, synced = true)
         )
         assertEquals(WfcTileVisualState.INACTIVE, registeredNotForced.visualState)
         assertEquals("T-Mobile Wi-Fi", registeredNotForced.subtitle)
 
-        // 启用“仅 Wi-Fi”后即使还在等待注册也应保持开关开启。
         val forcedPending = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(active = false, targetSubId = 12, carrierLabel = "T-Mobile", wifiConnected = true, synced = true, forced = true)
         )
         assertEquals(WfcTileVisualState.ACTIVE, forcedPending.visualState)
-        assertEquals("Wi-Fi 通话", forcedPending.label)
-        assertEquals("T-Mobile · 未注册", forcedPending.subtitle)
+        assertEquals("Wi-Fi Calling", forcedPending.label)
+        assertEquals("T-Mobile · Not registered", forcedPending.subtitle)
 
-        // 一张卡注册后，另一张已开启 Wi-Fi 通话但尚未注册的卡仍可操作。
         val partialActive = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(
                 active = true,
@@ -590,63 +583,63 @@ class IosStatusModelsTest {
             )
         )
         assertEquals(WfcTileVisualState.INACTIVE, partialActive.visualState)
-        assertEquals("Wi-Fi 通话", partialActive.label)
-        assertEquals("Vodafone · 未注册", partialActive.subtitle)
+        assertEquals("Wi-Fi Calling", partialActive.label)
+        assertEquals("Vodafone · Not registered", partialActive.subtitle)
 
         val inactive = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(active = false, targetSubId = 12, carrierLabel = "T-Mobile", wifiConnected = true, synced = true)
         )
         assertEquals(WfcTileVisualState.INACTIVE, inactive.visualState)
-        assertEquals("Wi-Fi 通话", inactive.label)
-        assertEquals("T-Mobile · 未注册", inactive.subtitle)
+        assertEquals("Wi-Fi Calling", inactive.label)
+        assertEquals("T-Mobile · Not registered", inactive.subtitle)
 
         val waitingWifi = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(active = false, targetSubId = 9, carrierLabel = "Vodafone", wifiConnected = false, synced = true)
         )
         assertEquals(WfcTileVisualState.INACTIVE, waitingWifi.visualState)
-        assertEquals("待连 Wi-Fi", waitingWifi.label)
-        assertEquals("Vodafone · 待联网", waitingWifi.subtitle)
+        assertEquals("No Wi-Fi", waitingWifi.label)
+        assertEquals("Vodafone · No Wi-Fi", waitingWifi.subtitle)
 
         val retryHint = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(
                 active = false,
                 targetSubId = 12,
                 carrierLabel = "T-Mobile",
-                lastResult = "未挂上",
+                lastResult = "Not registered",
                 wifiConnected = true,
                 synced = true,
                 forced = true
             )
         )
         assertEquals(WfcTileVisualState.ACTIVE, retryHint.visualState)
-        assertEquals("未挂上", retryHint.label)
-        assertEquals("未挂上", retryHint.subtitle)
+        assertEquals("Not registered", retryHint.label)
+        assertEquals("Not registered", retryHint.subtitle)
 
         val inCallSkip = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(
                 active = false,
                 targetSubId = 12,
                 carrierLabel = "T-Mobile",
-                lastResult = "通话中跳过重新注册",
+                lastResult = "Skipped during active call",
                 wifiConnected = true,
                 synced = true
             )
         )
-        assertEquals("通话中跳过", inCallSkip.label)
+        assertEquals("In-call skip", inCallSkip.label)
 
         val unsynced = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(active = false, targetSubId = -1, synced = false)
         )
         assertEquals(WfcTileVisualState.INACTIVE, unsynced.visualState)
-        assertEquals("Wi-Fi 通话", unsynced.label)
-        assertEquals("点此拉取", unsynced.subtitle)
+        assertEquals("Wi-Fi Calling", unsynced.label)
+        assertEquals("Tap to enable", unsynced.subtitle)
 
         val unavailable = IosStatusRules.resolveWifiCallingTileUi(
             WifiCallingTileState(active = false, targetSubId = -1, synced = true)
         )
         assertEquals(WfcTileVisualState.UNAVAILABLE, unavailable.visualState)
-        assertEquals("Wi-Fi 通话", unavailable.label)
-        assertEquals("未启用", unavailable.subtitle)
+        assertEquals("Wi-Fi Calling", unavailable.label)
+        assertEquals("Disabled", unavailable.subtitle)
     }
 
     @Test
@@ -688,26 +681,40 @@ class IosStatusModelsTest {
         assertEquals("Vodafone Wi-Fi", IosStatusRules.resolveKeyguardWifiCallingText(roamingWfc))
 
         val roamingCrossSim = roamingCellular.copy(wifiCallingMode = WifiCallingMode.CELLULAR_DATA)
-        assertEquals("Vodafone 使用蜂窝数据", IosStatusRules.formatControlCenterCarrier(roamingCrossSim))
+        assertEquals("Vodafone using Cellular Data", IosStatusRules.formatControlCenterCarrier(roamingCrossSim))
     }
 
     @Test
-    fun resolveTrailingGroupPlacement_staysClearOfWideningIslandsAndNeverShiftsLeft() {
-        // 实测屏宽 1440 px，挖孔范围为 679 至 761 px。状态栏右缘为 1360 px，电池宽 100 px，网络区宽 188 px。
+    fun resolveTrailingGroupPlacement_staysFlushWithStockAndClearsWideningIslands() {
+        // Screen 1440 px, cutout 679..761 px, top bar right 1360 px (stock bar.paddingEnd = 80 px).
         val idleEars = IosStatusRules.iosEarsPx(1440, 679f, 761f, islandWidthPx = 0f)
-        val maxShift = (idleEars[3] - 1360f).coerceAtLeast(0f) // 右移约 15.5 px 后到达距右边缘 18 pt 的位置。
+        val maxShift = (idleEars[3] - 1360f).coerceAtLeast(0f) // ~15.5 px to reach 18 pt from screen edge.
         val idle = IosStatusRules.resolveTrailingGroupPlacement(
             earStartPx = idleEars[2],
             earEndPx = idleEars[3],
             barRightPx = 1360f,
             batteryWidthPx = 100f,
             drawnClusterWidthPx = 188f,
-            maxExtraRightShiftPx = maxShift
+            maxExtraRightShiftPx = maxShift,
+            stockPaddingEndPx = 0
         )
-        assertEquals(42, idle.paddingEndPx)
+        assertEquals(0, idle.paddingEndPx)
         assertEquals(0f, idle.extraBatteryShiftPx, 0.01f)
 
-        // 岛宽 604 px 时仍能容下全部图标，图标组向右侧可用区边缘平移。
+        // Small single-SIM / battery-only cluster must also remain flush at stock right edge.
+        val batteryOnly = IosStatusRules.resolveTrailingGroupPlacement(
+            earStartPx = idleEars[2],
+            earEndPx = idleEars[3],
+            barRightPx = 1360f,
+            batteryWidthPx = 100f,
+            drawnClusterWidthPx = 0f,
+            maxExtraRightShiftPx = maxShift,
+            stockPaddingEndPx = 0
+        )
+        assertEquals(0, batteryOnly.paddingEndPx)
+        assertEquals(0f, batteryOnly.extraBatteryShiftPx, 0.01f)
+
+        // Timer island (604 px) still fits without moving from stock padding.
         val timerEars = IosStatusRules.iosEarsPx(1440, 679f, 761f, islandWidthPx = 604f)
         val timer = IosStatusRules.resolveTrailingGroupPlacement(
             earStartPx = timerEars[2],
@@ -715,12 +722,13 @@ class IosStatusModelsTest {
             barRightPx = 1360f,
             batteryWidthPx = 100f,
             drawnClusterWidthPx = 188f,
-            maxExtraRightShiftPx = maxShift
+            maxExtraRightShiftPx = maxShift,
+            stockPaddingEndPx = 0
         )
-        assertTrue(timer.paddingEndPx < idle.paddingEndPx)
+        assertEquals(0, timer.paddingEndPx)
         assertEquals(0f, timer.extraBatteryShiftPx, 0.01f)
 
-        // 岛宽 860 px 时只显示一个图标，Wi-Fi 宽 63 px，间隔 20 px。
+        // Wide island (860 px) encroaches slightly; group shifts right just enough to clear it.
         val wideEars = IosStatusRules.iosEarsPx(1440, 679f, 761f, islandWidthPx = 860f)
         val wide = IosStatusRules.resolveTrailingGroupPlacement(
             earStartPx = wideEars[2],
@@ -729,13 +737,14 @@ class IosStatusModelsTest {
             batteryWidthPx = 100f,
             drawnClusterWidthPx = 83f,
             fullClusterWidthPx = 188f,
-            maxExtraRightShiftPx = maxShift
+            maxExtraRightShiftPx = maxShift,
+            stockPaddingEndPx = 0
         )
         val wideBatteryRight = 1360f - wide.paddingEndPx + wide.extraBatteryShiftPx
-        assertTrue(wideBatteryRight >= 1360f - idle.paddingEndPx)
+        assertTrue(wideBatteryRight >= 1360f)
         assertTrue(wideBatteryRight - 100f - 83f >= wideEars[2] - 1f)
 
-        // 岛宽 1120 px 时网络区完全隐藏，电池移至距右边缘 18 pt 的位置，约为 1375.5 px。
+        // Ultra-wide island (1120 px) hides cluster and shifts battery to 18 pt from edge.
         val ultraEars = IosStatusRules.iosEarsPx(1440, 679f, 761f, islandWidthPx = 1120f)
         val ultra = IosStatusRules.resolveTrailingGroupPlacement(
             earStartPx = ultraEars[2],
@@ -744,25 +753,27 @@ class IosStatusModelsTest {
             batteryWidthPx = 100f,
             drawnClusterWidthPx = 0f,
             fullClusterWidthPx = 188f,
-            maxExtraRightShiftPx = maxShift
+            maxExtraRightShiftPx = maxShift,
+            stockPaddingEndPx = 0
         )
         assertEquals(0, ultra.paddingEndPx)
         assertEquals(maxShift, ultra.extraBatteryShiftPx, 0.05f)
-        assertTrue(1360f + ultra.extraBatteryShiftPx - 100f >= 1275f) // 必须留在原子岛右缘 1280 px 以外。
+        assertTrue(1360f + ultra.extraBatteryShiftPx - 100f >= 1275f)
 
-        // 锁屏状态栏右缘已在 1440 px，超过可用区终点 1375.5 px，电池无需额外右移。
+        // Keyguard bar (right edge 1440 px, stock sbContents.paddingEnd = 80 px) keeps stock 80 px padding.
         val kgIdle = IosStatusRules.resolveTrailingGroupPlacement(
             earStartPx = idleEars[2],
             earEndPx = idleEars[3],
             barRightPx = 1440f,
             batteryWidthPx = 100f,
             drawnClusterWidthPx = 188f,
-            maxExtraRightShiftPx = 0f
+            maxExtraRightShiftPx = 0f,
+            stockPaddingEndPx = 80
         )
-        assertEquals(122, kgIdle.paddingEndPx)
+        assertEquals(80, kgIdle.paddingEndPx)
         assertEquals(0f, kgIdle.extraBatteryShiftPx, 0.01f)
 
-        // 岛宽由 0 增至 1160 px 时，电池左缘应单调右移，避免缩回岛下。
+        // Battery right edge must be monotonically non-decreasing as island expands.
         var prevBatteryRight = 1360f - idle.paddingEndPx + idle.extraBatteryShiftPx
         for (islandW in listOf(0, 400, 604, 720, 860, 960, 1040, 1120, 1160)) {
             val e = IosStatusRules.iosEarsPx(1440, 679f, 761f, islandWidthPx = islandW.toFloat())
@@ -779,7 +790,8 @@ class IosStatusModelsTest {
                 batteryWidthPx = 100f,
                 drawnClusterWidthPx = drawnCluster,
                 fullClusterWidthPx = 188f,
-                maxExtraRightShiftPx = maxShift
+                maxExtraRightShiftPx = maxShift,
+                stockPaddingEndPx = 0
             )
             val batteryRight = 1360f - p.paddingEndPx + p.extraBatteryShiftPx
             assertTrue(

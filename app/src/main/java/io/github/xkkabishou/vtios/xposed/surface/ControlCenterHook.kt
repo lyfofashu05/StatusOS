@@ -43,12 +43,12 @@ internal class ControlCenterHook(private val loader: ClassLoader, private val ro
         ) { adapter ->
             for (item in views.values) if (item.adapter === adapter) item.refreshMode()
         }
-        installPart("控制中心亮度符号") {
+        installPart("Control Center brightness glyph") {
             loader.loadClass(QS + "brightness.VivoLightView").after("updateIconColor", Integer.TYPE) {
                 if (symbols[it] == Role.BRIGHTNESS) tintSun(it as CompoundButton)
             }
         }
-        installPart("控制中心扬声器") {
+        installPart("Control Center speaker") {
             val color = loader.loadClass(QS + "volume.VivoVolumeView")
                 .getDeclaredMethod("updatePaintColor", Integer.TYPE)
             XposedBridge.hookMethod(color, object : XC_MethodHook() {
@@ -97,7 +97,7 @@ internal class ControlCenterHook(private val loader: ClassLoader, private val ro
         val item = Decoration(view, grid, adapter, body, background, role, spec)
         views[view] = item
         item.refreshMode()
-        if (reported.add(role)) XposedBridge.log("VTIOS 控制中心已挂载 " + role.name)
+        if (reported.add(role)) XposedBridge.log("VTIOS: Control Center attached ${role.name}")
     }
 
     private inner class Decoration(
@@ -214,4 +214,4 @@ internal class ControlCenterHook(private val loader: ClassLoader, private val ro
 }
 
 internal fun Any.member(name: String): Any =
-    checkNotNull(XposedHelpers.getObjectField(this, name)) { "控制中心 ${javaClass.simpleName}.$name 为空" }
+    checkNotNull(XposedHelpers.getObjectField(this, name)) { "Control Center ${javaClass.simpleName}.$name is null" }

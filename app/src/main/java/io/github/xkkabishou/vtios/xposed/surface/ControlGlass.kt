@@ -121,6 +121,6 @@ internal class ControlGlass(
         invalidateSelf()
     }
 
-    @Deprecated("由控件自身处理透明度")
+    @Deprecated("Transparency is handled by the view itself")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

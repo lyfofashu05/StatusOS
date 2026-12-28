@@ -36,18 +36,18 @@ internal object CornerHook {
                     val context = param.args[0] as Context
                     if (context.packageName != packageName) return
                     val corners = runCatching { DisplayCorners.read(context) }.getOrElse {
-                        XposedBridge.log("VTIOS $packageName 读取屏幕四角失败，保留宿主轮廓")
+                        XposedBridge.log("VTIOS: failed to read screen corners for $packageName; keeping host outline")
                         XposedBridge.log(it)
                         return
                     }
-                    XposedBridge.log("VTIOS ${BuildConfig.VERSION_NAME} $packageName 四角=${corners.panel} px，" +
-                        "短边=${corners.shortSide} px，密度=${corners.density}")
-                    installPart("$packageName 原生卡片") {
+                    XposedBridge.log("VTIOS ${BuildConfig.VERSION_NAME}: $packageName corners=${corners.panel} px, " +
+                        "shortSide=${corners.shortSide} px, density=${corners.density}")
+                    installPart("$packageName native cards") {
                         val method = if (packageName == IosBarConfig.LAUNCHER_PACKAGE) "l" else "getFilletByStyle"
                         installStyle(loader.loadClass(STYLE), corners, method)
                     }
                     when (packageName) {
-                        IosBarConfig.SYSTEMUI_PACKAGE -> installPart("通知圆角") { installHost(loader, corners) }
+                        IosBarConfig.SYSTEMUI_PACKAGE -> installPart("Notification corners") { installHost(loader, corners) }
                         IosBarConfig.LAUNCHER_PACKAGE -> LauncherCornerHook.install(loader, corners)
                     }
                 }
@@ -57,7 +57,7 @@ internal object CornerHook {
     private fun installStyle(type: Class<*>, corners: ScreenCorners, method: String = "getFilletByStyle") {
         type.getDeclaredMethod(
             method, Context::class.java, Integer.TYPE, java.lang.Boolean.TYPE, Integer.TYPE
-        ).radius("系统分组和弹窗") {
+        ).radius("System groups & dialogs") {
             corners.originStyle(it.args[1] as Int, it.args[2] as Boolean)
         }
     }
@@ -80,9 +80,9 @@ internal object CornerHook {
         // 插件既可能有自己的 OriginUI，也可能复用宿主。仅对独立加载的类再安装一次。
         val style = XposedHelpers.findClassIfExists(STYLE, loader)
         if (style != null && style.classLoader == loader) {
-            installPart("插件分组和弹窗") { installStyle(style, corners) }
+            installPart("Plugin groups & dialogs") { installStyle(style, corners) }
         }
-        installPart("锁屏组件面板") {
+        installPart("Lock screen widget panel") {
             val widgets = loader.loadClass(WIDGETS)
             val panel = XposedHelpers.findField(widgets, "panelCornerRadius")
             // 单格小组件的半径是宽度的一半，保留其原生正圆。多格面板的模糊和背景读取同一字段。
@@ -94,19 +94,19 @@ internal object CornerHook {
                     val old = panel.getFloat(param.thisObject)
                     panel.setFloat(param.thisObject, corners.panel.toFloat())
                     if (!reported) {
-                        XposedBridge.log("VTIOS 锁屏组件面板 $old → ${corners.panel} px")
+                        XposedBridge.log("VTIOS: lock screen widget panel $old → ${corners.panel} px")
                         reported = true
                     }
                 }
             })
         }
-        installPart("锁屏媒体卡片") {
-            loader.loadClass(MEDIA).getDeclaredMethod("getSystemFillet").radius("锁屏媒体卡片") {
+        installPart("Lock screen media card") {
+            loader.loadClass(MEDIA).getDeclaredMethod("getSystemFillet").radius("Lock screen media card") {
                 corners.card.toFloat()
             }
         }
         val cls = loader.loadClass(PLUGIN_PICKER)
-        installPart("控制中心磁贴轮廓") {
+        installPart("Control Center tile outlines") {
             // 单格背景不含下方文字。合并通知栏的 quick_qs_tile_size 与独立控制中心并非同一尺寸。
             val metric = ControlCenterMetric(loader)
             cls.getDeclaredMethod("getTileClipRadiusValue").radius {
@@ -131,7 +131,7 @@ internal object CornerHook {
                 val original = outer.getInt(param.thisObject)
                 if (original == sheet) return
                 outer.setInt(param.thisObject, sheet)
-                XposedBridge.log("VTIOS 展开音量面板圆角 $original → $sheet px")
+                XposedBridge.log("VTIOS: expanded volume panel corner $original → $sheet px")
             }
         })
     }
