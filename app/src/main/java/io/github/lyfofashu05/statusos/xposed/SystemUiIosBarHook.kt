@@ -653,63 +653,91 @@ object SystemUiIosBarHook {
         ).lowercase()
 
     private fun resolveStockIconDrawable(child: View): Drawable? {
-        val direct = (child as? ImageView)?.drawable
-        if (direct != null) {
-            return direct.constantState?.newDrawable(child.resources)?.mutate() ?: direct
+        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull()
+        val icon = if (iconObj != null) {
+            runCatching { XposedHelpers.getObjectField(iconObj, "icon") as? Icon }.getOrNull()
+        } else {
+            null
         }
-        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull() ?: return null
-        val icon = runCatching { XposedHelpers.getObjectField(iconObj, "icon") as? Icon }.getOrNull() ?: return null
-        return runCatching { icon.loadDrawable(child.context)?.mutate() }.getOrNull()
+        val fromIcon = icon?.let { runCatching { it.loadDrawable(child.context)?.mutate() }.getOrNull() }
+        if (fromIcon != null) return fromIcon
+        val direct = (child as? ImageView)?.drawable ?: return null
+        return direct.constantState?.newDrawable(child.resources)?.mutate() ?: direct
     }
 
-    private fun animateStockRingerShow(bar: ViewGroup, iv: ImageView, slot: String, sizePx: Int, gapPx: Int) {
+    private fun animateStockRingerShow(bar: ViewGroup, iv: ImageView, sizePx: Int, gapPx: Int) {
         stockRingerAnimators.remove(bar)?.cancel()
-        val lp = iv.layoutParams as? LinearLayout.LayoutParams
-        val wasGone = iv.visibility != View.VISIBLE
-        if (lp != null && (lp.width != sizePx || lp.height != sizePx || lp.marginStart != gapPx || lp.marginEnd != 0)) {
-            lp.width = sizePx
-            lp.height = sizePx
-            lp.marginStart = gapPx
-            lp.marginEnd = 0
-            iv.layoutParams = lp
-        }
         iv.animate().cancel()
-        iv.visibility = View.VISIBLE
         iv.rotation = 0f
         iv.translationX = 0f
+        val lp = iv.layoutParams as? LinearLayout.LayoutParams
+        val wasGone = iv.visibility != View.VISIBLE
         if (wasGone) {
+            iv.visibility = View.VISIBLE
             iv.alpha = 0f
-            iv.scaleX = 0.6f
-            iv.scaleY = 0.6f
+            iv.scaleX = 0.84f
+            iv.scaleY = 0.84f
+            if (lp != null) {
+                lp.width = 0
+                lp.height = sizePx
+                lp.marginStart = 0
+                lp.marginEnd = 0
+                iv.layoutParams = lp
+            }
+            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 180L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { va ->
+                    val f = (va.animatedValue as? Float) ?: 1f
+                    iv.alpha = f
+                    val scale = 0.84f + 0.16f * f
+                    iv.scaleX = scale
+                    iv.scaleY = scale
+                    if (lp != null) {
+                        lp.width = (sizePx * f).roundToInt()
+                        lp.height = sizePx
+                        lp.marginStart = (gapPx * f).roundToInt()
+                        lp.marginEnd = 0
+                        iv.layoutParams = lp
+                    }
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        iv.alpha = 1f
+                        iv.scaleX = 1f
+                        iv.scaleY = 1f
+                        if (lp != null) {
+                            lp.width = sizePx
+                            lp.height = sizePx
+                            lp.marginStart = gapPx
+                            lp.marginEnd = 0
+                            iv.layoutParams = lp
+                        }
+                        (iv.parent as? View)?.requestLayout()
+                    }
+                })
+            }
+            stockRingerAnimators[bar] = animator
+            animator.start()
+        } else {
+            if (lp != null && (lp.width != sizePx || lp.height != sizePx || lp.marginStart != gapPx || lp.marginEnd != 0)) {
+                lp.width = sizePx
+                lp.height = sizePx
+                lp.marginStart = gapPx
+                lp.marginEnd = 0
+                iv.layoutParams = lp
+            }
+            iv.alpha = 0.45f
+            iv.scaleX = 0.90f
+            iv.scaleY = 0.90f
             iv.animate()
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(220L)
+                .setDuration(150L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
-        } else {
-            iv.alpha = 1f
-            iv.scaleX = 1f
-            iv.scaleY = 1f
         }
-        val d = bar.resources.displayMetrics.density
-        val anim = if (slot == "mute") {
-            // Silent bell swing matching stock OriginOS feedback.
-            ValueAnimator.ofFloat(0f, -12f, 10f, -6f, 3f, 0f).apply {
-                duration = 460L
-                addUpdateListener { va -> iv.rotation = (va.animatedValue as? Float) ?: 0f }
-            }
-        } else {
-            // Vibrate buzz shake matching stock OriginOS feedback.
-            val amp = 2.4f * d
-            ValueAnimator.ofFloat(0f, -amp, amp, -amp * 0.7f, amp * 0.7f, -amp * 0.35f, 0f).apply {
-                duration = 460L
-                addUpdateListener { va -> iv.translationX = (va.animatedValue as? Float) ?: 0f }
-            }
-        }
-        stockRingerAnimators[bar] = anim
-        anim.start()
         (iv.parent as? View)?.requestLayout()
     }
 
@@ -725,13 +753,14 @@ object SystemUiIosBarHook {
         val startW = (lp?.width ?: iv.width).coerceAtLeast(0)
         val startMargin = (lp?.marginStart ?: 0).coerceAtLeast(0)
         val animator = ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = 200L
+            duration = 180L
             interpolator = DecelerateInterpolator()
             addUpdateListener { va ->
                 val f = (va.animatedValue as? Float) ?: 0f
                 iv.alpha = f
-                iv.scaleX = 0.6f + 0.4f * f
-                iv.scaleY = 0.6f + 0.4f * f
+                val scale = 0.84f + 0.16f * f
+                iv.scaleX = scale
+                iv.scaleY = scale
                 if (lp != null) {
                     lp.width = (startW * f).roundToInt()
                     lp.marginStart = (startMargin * f).roundToInt()
@@ -808,33 +837,36 @@ object SystemUiIosBarHook {
             }
             return
         }
-        val drawable = resolveStockIconDrawable(source)
-        if (drawable == null) {
-            if (prevSlot.isNotEmpty() || iv.visibility == View.VISIBLE) {
-                lastStockRingerSlot[bar] = ""
-                animateStockRingerHide(bar, iv)
-            }
-            return
-        }
         val clockId = res.getIdentifier("clock", "id", pkg)
         val clock = if (clockId != 0) bar.findViewById<TextView>(clockId) else null
         val fgColor = clock?.currentTextColor ?: Color.WHITE
         val sizePx = (15f * d * config.getScaleFactor()).roundToInt()
 
-        drawable.setTint(fgColor)
-        iv.setImageDrawable(drawable)
         if (sourceSlot != prevSlot || iv.visibility != View.VISIBLE) {
+            val drawable = resolveStockIconDrawable(source)
+            if (drawable == null) {
+                if (prevSlot.isNotEmpty() || iv.visibility == View.VISIBLE) {
+                    lastStockRingerSlot[bar] = ""
+                    animateStockRingerHide(bar, iv)
+                }
+                return
+            }
+            drawable.setTint(fgColor)
+            iv.setImageDrawable(drawable)
             lastStockRingerSlot[bar] = sourceSlot
             (drawable as? Animatable)?.start()
-            animateStockRingerShow(bar, iv, sourceSlot, sizePx, gapPx)
+            animateStockRingerShow(bar, iv, sizePx, gapPx)
         } else {
-            (iv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                if (lp.width != sizePx || lp.height != sizePx || lp.marginStart != gapPx || lp.marginEnd != 0) {
-                    lp.width = sizePx
-                    lp.height = sizePx
-                    lp.marginStart = gapPx
-                    lp.marginEnd = 0
-                    iv.layoutParams = lp
+            iv.drawable?.setTint(fgColor)
+            if (stockRingerAnimators[bar]?.isRunning != true) {
+                (iv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    if (lp.width != sizePx || lp.height != sizePx || lp.marginStart != gapPx || lp.marginEnd != 0) {
+                        lp.width = sizePx
+                        lp.height = sizePx
+                        lp.marginStart = gapPx
+                        lp.marginEnd = 0
+                        iv.layoutParams = lp
+                    }
                 }
             }
         }

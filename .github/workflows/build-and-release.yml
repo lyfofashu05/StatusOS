@@ -164,9 +164,9 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Uniform padding beside the clock**: Zeroed \`clock.paddingEnd\`, \`notification_icon_area.paddingStart\`, and \`notificationIcons.paddingStart\`, using one uniform \`5 dp\` gap across \`Clock ↔ ringer icon ↔ notification icons\` (and \`Clock ↔ notification icons\` in Ring mode).
-          - **Smooth Ring mode collapse (no empty gap)**: When switching back to Ring mode, the stock ringer \`ImageView\` smoothly shrinks its width, margin, scale, and alpha to zero before setting \`View.GONE\` and requesting layout so notification icons slide right next to the clock.
-          - **Stock ringer animation**: Starts the real drawable if \`Animatable\` (AVD/AnimationDrawable) and plays crisp bell-swing (silent / \`slot='mute'\`) and horizontal buzz-shake (vibrate / \`slot='volume'\`) feedback with spring scale-in.
+          - **Removed fake ringer swing/shake**: Dropped the synthetic bell-swing \`rotation\` and horizontal buzz \`translationX\` animators so silent (\`slot='mute'\`) and vibrate (\`slot='volume'\`) icons no longer play non-stock shake animations.
+          - **Native stock drawable loading**: Loads fresh \`Icon.loadDrawable\` instances first so any native \`AnimatedVectorDrawable\` / \`Animatable\` inside stock OriginOS \`stat_sys_ringer_silent.xml\` / \`stat_sys_ringer_vibrate.xml\` plays uninterrupted via \`Animatable.start()\`.
+          - **Clean stock-like transition**: Uses a subtle \`180 ms\` fade + micro-scale + smooth width/margin expand/collapse when showing/hiding, and a crisp \`150 ms\` crossfade when switching directly between silent and vibrate, while keeping uniform \`5 dp\` padding beside the clock.
 
           ### Assets
           EOF
