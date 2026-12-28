@@ -80,6 +80,10 @@
             <View style="@style/Line" />
             <androidx.appcompat.widget.SwitchCompat android:id="@+id/swShowAccessories" style="@style/Setting" android:text="@string/settings_accessories" />
             <View style="@style/Line" />
+            <androidx.appcompat.widget.SwitchCompat android:id="@+id/swVolteVonr" style="@style/Setting" android:text="@string/settings_volte_vonr" />
+            <View style="@style/Line" />
+            <androidx.appcompat.widget.SwitchCompat android:id="@+id/swNetworkSpeed" style="@style/Setting" android:text="@string/settings_network_speed" />
+            <View style="@style/Line" />
             <TextView android:id="@+id/tvScaleLabel" style="@style/Setting" />
             <com.google.android.material.slider.Slider
                 android:id="@+id/sliderScale"

@@ -23,6 +23,8 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     private var fgColor: Int = Color.WHITE
     private var scale: Float = 1.0f
     private var dualSimStacked: Boolean = true
+    private var showVolteVonr: Boolean = true
+    private var showNetworkSpeed: Boolean = true
     private var maxAllowedWidthPx: Int = Int.MAX_VALUE
     private var lastMeasuredWidth: Int = -1
     var onLayoutBoundsChanged: (() -> Unit)? = null
@@ -35,9 +37,29 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         typeface = Typeface.create(Typeface.DEFAULT, 700, false)
     }
 
+    private val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, 700, false)
+        fontFeatureSettings = "tnum"
+        textAlign = Paint.Align.CENTER
+    }
+
+    private val speedValuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, 700, false)
+        fontFeatureSettings = "tnum"
+        textAlign = Paint.Align.RIGHT
+    }
+
+    private val speedUnitPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        fontFeatureSettings = "tnum"
+        textAlign = Paint.Align.RIGHT
+    }
+
     private val barRect = RectF()
     private val ratBounds = Rect()
     private val ratSuffixBounds = Rect()
+    private val badgeBounds = Rect()
+    private val speedBounds = Rect()
     private val airplaneGlyph = IosAirplaneGlyph()
     private val wifiGlyph = IosWifiGlyph()
 
@@ -58,13 +80,19 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
 
     fun updateStyle(
         scaleFactor: Float,
-        dualSimStackedEnabled: Boolean
+        dualSimStackedEnabled: Boolean,
+        volteVonrEnabled: Boolean = showVolteVonr,
+        networkSpeedEnabled: Boolean = showNetworkSpeed
     ) {
         val changedLayout =
             scale != scaleFactor ||
-                dualSimStacked != dualSimStackedEnabled
+                dualSimStacked != dualSimStackedEnabled ||
+                showVolteVonr != volteVonrEnabled ||
+                showNetworkSpeed != networkSpeedEnabled
         scale = scaleFactor
         dualSimStacked = dualSimStackedEnabled
+        showVolteVonr = volteVonrEnabled
+        showNetworkSpeed = networkSpeedEnabled
         if (changedLayout) {
             requestLayout()
         }
@@ -87,9 +115,39 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         }
     }
 
+    private fun activeVoiceService(): io.github.xkkabishou.vtios.model.VoiceServiceType {
+        if (!showVolteVonr) return io.github.xkkabishou.vtios.model.VoiceServiceType.NONE
+        return IosStatusRules.resolveVisibleVoiceService(networkState)
+    }
+
+    private fun activeSpeedPair(): Pair<String, String>? {
+        if (!showNetworkSpeed || networkState.networkSpeedBytesPerSec < 0L) return null
+        return IosStatusRules.formatNetworkSpeed(networkState.networkSpeedBytesPerSec)
+    }
+
+    private fun voiceBadgeWidthPx(u: Float, voice: io.github.xkkabishou.vtios.model.VoiceServiceType): Float =
+        when (voice) {
+            io.github.xkkabishou.vtios.model.VoiceServiceType.VOLTE -> 14.5f * u
+            io.github.xkkabishou.vtios.model.VoiceServiceType.VONR -> 12.0f * u
+            io.github.xkkabishou.vtios.model.VoiceServiceType.NONE -> 0f
+        }
+
+    private fun speedWidthPx(u: Float, pair: Pair<String, String>?): Float {
+        if (pair == null) return 0f
+        speedValuePaint.textSize = SPEED_VALUE_DP * u
+        speedUnitPaint.textSize = SPEED_UNIT_DP * u
+        val w = maxOf(
+            speedValuePaint.measureText(pair.first),
+            speedUnitPaint.measureText(pair.second),
+            21.5f * u
+        )
+        return w
+    }
+
     /**
-     * 根据 [maxWidthPx] 计算实际绘制宽度，包含与电池的间距。
-     * 原子岛过宽而隐藏全部图标时返回 0f。
+     * Compute actual drawn width within [maxWidthPx], including the trailing gap to the battery.
+     * Drops extra indicators cleanly when an expanding island narrows the space:
+     * speed drops first -> VoLTE/VoNR drops second -> slot2/signal handled by resolveClusterLayout.
      */
     fun resolveDrawnWidthPx(maxWidthPx: Int = maxAllowedWidthPx): Float {
         if (maxWidthPx <= 0) return 0f
@@ -115,6 +173,21 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         if (layout.showSlot2 && s2W > 0f) {
             if (drawn > 0f) drawn += layout.gapPx
             drawn += s2W
+        }
+        val voice = activeVoiceService()
+        val voiceW = voiceBadgeWidthPx(u, voice)
+        if (voiceW > 0f) {
+            val need = (if (drawn > 0f) GAP_EXTRA_DP * u else 0f) + voiceW
+            if (drawn + need <= contentBudget + 1f) {
+                drawn += need
+            }
+        }
+        val speedW = speedWidthPx(u, activeSpeedPair())
+        if (speedW > 0f) {
+            val need = (if (drawn > 0f) GAP_EXTRA_DP * u else 0f) + speedW
+            if (drawn + need <= contentBudget + 1f) {
+                drawn += need
+            }
         }
         return if (drawn > 0f) drawn + trailingGap else 0f
     }
@@ -144,35 +217,31 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         return 0f to null
     }
 
-    // 5GA 中 A 的高度取 5G 大写字高的 74%，底边对齐。
-    private fun splitRat(label: String): Pair<String, String> =
-        if (label == "5GA") "5G" to "A" else label to ""
-
-    /** 按墨迹宽度计算槽位之间的可见间距，同时记录字形边界。 */
+    /** Measure visible ink width for RAT text + optional superscript suffix (+, ++, A). */
     private fun measureRatInk(label: String, u: Float): Float {
-        val (main, suffix) = splitRat(label)
+        val (main, suffix) = IosStatusRules.splitRatLabel(label)
         useRatMainStyle(u)
         ratPaint.getTextBounds(main, 0, main.length, ratBounds)
         if (suffix.isEmpty()) return ratBounds.width().toFloat()
-        useRatSuffixStyle(u)
+        useRatSuffixStyle(u, suffix)
         ratPaint.getTextBounds(suffix, 0, suffix.length, ratSuffixBounds)
-        return ratBounds.width() + RAT_SUFFIX_GAP_DP * u + ratSuffixBounds.width()
+        val gap = if (suffix.startsWith("+")) RAT_PLUS_GAP_DP * u else RAT_SUFFIX_GAP_DP * u
+        return ratBounds.width() + gap + ratSuffixBounds.width()
     }
 
-    // 相同字高下系统字体偏宽，只对 5G 做横向压缩。
     private fun useRatMainStyle(u: Float) {
         ratPaint.textSize = RAT_TEXT_DP * u
         ratPaint.textScaleX = RAT_MAIN_SCALE_X
         ratPaint.letterSpacing = RAT_MAIN_LETTER_SPACING
     }
 
-    private fun useRatSuffixStyle(u: Float) {
-        ratPaint.textSize = RAT_TEXT_DP * RAT_SUFFIX_SCALE * u
-        ratPaint.textScaleX = 1f
-        ratPaint.letterSpacing = 0f
+    private fun useRatSuffixStyle(u: Float, suffix: String) {
+        val scaleFactor = if (suffix == "++") RAT_DOUBLE_PLUS_SCALE else RAT_SUFFIX_SCALE
+        ratPaint.textSize = RAT_TEXT_DP * scaleFactor * u
+        ratPaint.textScaleX = if (suffix == "++") 0.88f else 1f
+        ratPaint.letterSpacing = if (suffix == "++") -0.06f else 0f
     }
 
-    // Wi-Fi 间距为屏宽的 1.82%。蜂窝制式标签前后分别留 1.63% 和 1.41% 屏宽，与电池的间距计入当前视图。
     private fun leadGapPx(u: Float): Float =
         if (networkState.wifiConnected) GAP_ICON_DP * u else GAP_SIGNAL_TO_RAT_DP * u
 
@@ -184,7 +253,15 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         val s1 = slot1WidthPx(u)
         val (s2, _) = slot2WidthPx(u)
         val gap = if (s1 > 0f && s2 > 0f) leadGapPx(u) else 0f
-        val content = s1 + gap + s2
+        var content = s1 + gap + s2
+        val voiceW = voiceBadgeWidthPx(u, activeVoiceService())
+        if (voiceW > 0f) {
+            content += (if (content > 0f) GAP_EXTRA_DP * u else 0f) + voiceW
+        }
+        val speedW = speedWidthPx(u, activeSpeedPair())
+        if (speedW > 0f) {
+            content += (if (content > 0f) GAP_EXTRA_DP * u else 0f) + speedW
+        }
         return if (content > 0f) (content + trailingGapPx(u, s2)).roundToInt() else 0
     }
 
@@ -216,17 +293,18 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         val s1W = slot1WidthPx(u)
         val (s2W, ratLabel) = slot2WidthPx(u)
         val trailingGap = trailingGapPx(u, s2W)
+        val contentBudget = if (maxAllowedWidthPx == Int.MAX_VALUE) {
+            Int.MAX_VALUE
+        } else {
+            maxAllowedWidthPx - trailingGap.roundToInt()
+        }
         val layout = IosStatusRules.resolveClusterLayout(
             signalWidthPx = s1W,
             slot2WidthPx = s2W,
             isWifiSlot2 = networkState.wifiConnected,
             normalGapPx = leadGapPx(u),
             tightGapPx = 3.5f * u,
-            maxAllowedWidthPx = if (maxAllowedWidthPx == Int.MAX_VALUE) {
-                Int.MAX_VALUE
-            } else {
-                maxAllowedWidthPx - trailingGap.roundToInt()
-            }
+            maxAllowedWidthPx = contentBudget
         )
 
         val fgAlpha = Color.alpha(fgColor)
@@ -244,30 +322,37 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         )
 
         var cursorRight = width - trailingGap
+        var usedWidth = 0f
 
-        // 第二格在 Wi-Fi 的三段图形和蜂窝制式文字之间切换。
+        // Slot 2: Wi-Fi glyph or cellular RAT label (4G, 4G+, 4G++, 5G, 5G+, 5G++, 3G, E).
         if (layout.showSlot2 && s2W > 0f) {
             val s2Left = cursorRight - s2W
             if (networkState.wifiConnected) {
                 wifiGlyph.draw(canvas, s2Left, centerY, s, networkState.wifiLevel.coerceIn(0, 3), fgColor, wifiDimColor)
             } else if (!ratLabel.isNullOrEmpty()) {
-                val (main, suffix) = splitRat(ratLabel)
-                // slot2WidthPx 已经通过 measureRatInk 写入两个字形边界。
+                val (main, suffix) = IosStatusRules.splitRatLabel(ratLabel)
                 ratPaint.color = fgColor
                 useRatMainStyle(u)
-                // 标签略偏下，文字底边比图标底边高出屏宽的 0.27%。
                 val baseline = centerY - ratBounds.exactCenterY() + RAT_BASELINE_SHIFT_DP * u
                 canvas.drawText(main, s2Left - ratBounds.left, baseline, ratPaint)
                 if (suffix.isNotEmpty()) {
-                    useRatSuffixStyle(u)
-                    val suffixLeft = s2Left + ratBounds.width() + RAT_SUFFIX_GAP_DP * u
-                    canvas.drawText(suffix, suffixLeft - ratSuffixBounds.left, baseline, ratPaint)
+                    useRatSuffixStyle(u, suffix)
+                    val isPlus = suffix.startsWith("+")
+                    val gap = if (isPlus) RAT_PLUS_GAP_DP * u else RAT_SUFFIX_GAP_DP * u
+                    val suffixLeft = s2Left + ratBounds.width() + gap
+                    val suffixBaseline = if (isPlus) {
+                        centerY - ratSuffixBounds.exactCenterY() - RAT_PLUS_RISE_DP * u
+                    } else {
+                        baseline
+                    }
+                    canvas.drawText(suffix, suffixLeft - ratSuffixBounds.left, suffixBaseline, ratPaint)
                 }
             }
             cursorRight = s2Left - layout.gapPx
+            usedWidth += s2W + layout.gapPx
         }
 
-        // 第一格显示飞行模式或单卡、双卡蜂窝信号。
+        // Slot 1: airplane glyph or single/dual-SIM cellular bars.
         if (layout.showSignal && s1W > 0f) {
             val s1Left = cursorRight - s1W
             if (networkState.airplaneMode) {
@@ -275,7 +360,76 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
             } else {
                 drawIosCellular(canvas, s1Left, centerY, s, fgColor, cellDimColor)
             }
+            cursorRight = s1Left
+            usedWidth += s1W
         }
+
+        // Optional VoLTE / VoNR stacked badge immediately left of signal bars.
+        val voice = activeVoiceService()
+        val voiceW = voiceBadgeWidthPx(u, voice)
+        if (voiceW > 0f) {
+            val gap = if (usedWidth > 0f) GAP_EXTRA_DP * u else 0f
+            if (usedWidth + gap + voiceW <= contentBudget + 1f) {
+                cursorRight -= gap
+                val voiceLeft = cursorRight - voiceW
+                drawVoiceBadge(canvas, voiceLeft, voiceW, centerY, u, voice)
+                cursorRight = voiceLeft
+                usedWidth += gap + voiceW
+            }
+        }
+
+        // Optional compact 2-line network speed indicator at the far left of the cluster.
+        val speedPair = activeSpeedPair()
+        val speedW = speedWidthPx(u, speedPair)
+        if (speedPair != null && speedW > 0f) {
+            val gap = if (usedWidth > 0f) GAP_EXTRA_DP * u else 0f
+            if (usedWidth + gap + speedW <= contentBudget + 1f) {
+                cursorRight -= gap
+                drawNetworkSpeed(canvas, cursorRight, centerY, u, speedPair)
+            }
+        }
+    }
+
+    private fun drawVoiceBadge(
+        canvas: Canvas,
+        left: Float,
+        badgeWidth: Float,
+        centerY: Float,
+        u: Float,
+        voice: io.github.xkkabishou.vtios.model.VoiceServiceType
+    ) {
+        val cx = left + badgeWidth * 0.5f
+        val topLabel = "Vo"
+        val bottomLabel = if (voice == io.github.xkkabishou.vtios.model.VoiceServiceType.VONR) "NR" else "LTE"
+        badgePaint.color = fgColor
+        badgePaint.textSize = VOICE_TOP_DP * u
+        badgePaint.getTextBounds(topLabel, 0, topLabel.length, badgeBounds)
+        val topBaseline = centerY - 1.0f * u
+        canvas.drawText(topLabel, cx, topBaseline, badgePaint)
+
+        badgePaint.textSize = VOICE_BOTTOM_DP * u
+        badgePaint.getTextBounds(bottomLabel, 0, bottomLabel.length, badgeBounds)
+        val bottomBaseline = centerY + badgeBounds.height() + 0.1f * u
+        canvas.drawText(bottomLabel, cx, bottomBaseline, badgePaint)
+    }
+
+    private fun drawNetworkSpeed(
+        canvas: Canvas,
+        right: Float,
+        centerY: Float,
+        u: Float,
+        pair: Pair<String, String>
+    ) {
+        speedValuePaint.color = fgColor
+        speedUnitPaint.color = fgColor
+        speedValuePaint.textSize = SPEED_VALUE_DP * u
+        val topBaseline = centerY - 0.8f * u
+        canvas.drawText(pair.first, right, topBaseline, speedValuePaint)
+
+        speedUnitPaint.textSize = SPEED_UNIT_DP * u
+        speedUnitPaint.getTextBounds(pair.second, 0, pair.second.length, speedBounds)
+        val bottomBaseline = centerY + speedBounds.height() + 0.3f * u
+        canvas.drawText(pair.second, right, bottomBaseline, speedUnitPaint)
     }
 
     private fun drawIosCellular(
@@ -333,13 +487,20 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     }
 
     private companion object {
-        // 根据 1206 px 宽的参考图，5G 大写字高取屏宽的 2.57%。
         const val RAT_TEXT_DP = 12.3f
         const val RAT_SUFFIX_SCALE = 0.74f
+        const val RAT_DOUBLE_PLUS_SCALE = 0.62f
         const val RAT_SUFFIX_GAP_DP = 0.65f
+        const val RAT_PLUS_GAP_DP = 0.35f
+        const val RAT_PLUS_RISE_DP = 1.6f
         const val RAT_BASELINE_SHIFT_DP = 0.73f
         const val RAT_MAIN_SCALE_X = 0.88f
         const val RAT_MAIN_LETTER_SPACING = 0.05f
+        const val VOICE_TOP_DP = 6.2f
+        const val VOICE_BOTTOM_DP = 6.0f
+        const val SPEED_VALUE_DP = 7.4f
+        const val SPEED_UNIT_DP = 5.4f
+        const val GAP_EXTRA_DP = 5.0f
         const val GAP_ICON_DP = 6.57f
         const val GAP_SIGNAL_TO_RAT_DP = 5.87f
         const val GAP_RAT_TO_BATTERY_DP = 5.45f

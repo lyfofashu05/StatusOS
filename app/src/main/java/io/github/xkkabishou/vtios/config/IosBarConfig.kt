@@ -49,6 +49,8 @@ object IosBarConfig {
     const val KEY_SYNC_KEYGUARD = "sync_keyguard"
     const val KEY_HIDE_NON_APPLE_ICONS = "hide_non_apple_icons"
     const val KEY_SHOW_STATUS_ACCESSORIES = "show_status_accessories"
+    const val KEY_SHOW_VOLTE_VONR = "show_volte_vonr"
+    const val KEY_SHOW_NETWORK_SPEED = "show_network_speed"
     const val KEY_SCALE_PERCENT = "scale_percent"
     const val KEY_CLOCK_SIZE_DP_X10 = "clock_size_dp_x10"
 
@@ -60,6 +62,8 @@ object IosBarConfig {
     const val DEFAULT_SYNC_KEYGUARD = true
     const val DEFAULT_HIDE_NON_APPLE_ICONS = true
     const val DEFAULT_SHOW_STATUS_ACCESSORIES = true
+    const val DEFAULT_SHOW_VOLTE_VONR = true
+    const val DEFAULT_SHOW_NETWORK_SPEED = true
     const val DEFAULT_SCALE_PERCENT = 100
     const val DEFAULT_CLOCK_SIZE_DP_X10 = 150
 

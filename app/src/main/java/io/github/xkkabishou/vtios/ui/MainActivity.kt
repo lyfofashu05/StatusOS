@@ -105,6 +105,8 @@ class MainActivity : AppCompatActivity() {
         binding.swSyncKeyguard.isChecked = prefs.isSyncKeyguard
         binding.swHideOtherIcons.isChecked = prefs.isHideNonAppleIcons
         binding.swShowAccessories.isChecked = prefs.isShowStatusAccessories
+        binding.swVolteVonr.isChecked = prefs.isShowVolteVonr
+        binding.swNetworkSpeed.isChecked = prefs.isShowNetworkSpeed
 
         val snappedScale = snapSliderValue(binding.sliderScale, prefs.scalePercent.toFloat())
         binding.sliderScale.value = snappedScale
@@ -124,6 +126,8 @@ class MainActivity : AppCompatActivity() {
         binding.swSyncKeyguard.setOnCheckedChangeListener { _, v -> prefs.isSyncKeyguard = v; notify() }
         binding.swHideOtherIcons.setOnCheckedChangeListener { _, v -> prefs.isHideNonAppleIcons = v; notify() }
         binding.swShowAccessories.setOnCheckedChangeListener { _, v -> prefs.isShowStatusAccessories = v; notify() }
+        binding.swVolteVonr.setOnCheckedChangeListener { _, v -> prefs.isShowVolteVonr = v; notify() }
+        binding.swNetworkSpeed.setOnCheckedChangeListener { _, v -> prefs.isShowNetworkSpeed = v; notify() }
 
         binding.sliderScale.addOnChangeListener { _, v, fromUser ->
             val pct = v.toInt()

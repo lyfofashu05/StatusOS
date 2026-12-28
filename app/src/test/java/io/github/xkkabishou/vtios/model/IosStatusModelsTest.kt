@@ -161,14 +161,85 @@ class IosStatusModelsTest {
     }
 
     @Test
-    fun formatTelephonyRat_handles5gPlusAndFallbacks() {
-        assertEquals("5GA", IosStatusRules.formatTelephonyRat(13, 5))
+    fun formatTelephonyRat_handles4gPlus5gPlusAndFallbacks() {
+        assertEquals("5G+", IosStatusRules.formatTelephonyRat(13, 5))
+        assertEquals("5G++", IosStatusRules.formatTelephonyRat(13, 5, carrierAggregation = true, bandwidthCount = 2))
+        assertEquals("5G++", IosStatusRules.formatTelephonyRat(13, 5, bandwidthCount = 3))
+        assertEquals("5G+", IosStatusRules.formatTelephonyRat(13, 4))
         assertEquals("5G", IosStatusRules.formatTelephonyRat(13, 3))
+        assertEquals("5G+", IosStatusRules.formatTelephonyRat(13, 3, carrierAggregation = true))
         assertEquals("5G", IosStatusRules.formatTelephonyRat(20, 0))
+        assertEquals("5G+", IosStatusRules.formatTelephonyRat(20, 0, carrierAggregation = true))
+        assertEquals("5G++", IosStatusRules.formatTelephonyRat(20, 0, bandwidthCount = 3))
+        assertEquals("4G++", IosStatusRules.formatTelephonyRat(13, 2))
+        assertEquals("4G+", IosStatusRules.formatTelephonyRat(13, 1))
+        assertEquals("4G++", IosStatusRules.formatTelephonyRat(13, 1, bandwidthCount = 3))
         assertEquals("4G", IosStatusRules.formatTelephonyRat(13, 0))
+        assertEquals("4G+", IosStatusRules.formatTelephonyRat(13, 0, carrierAggregation = true))
+        assertEquals("4G++", IosStatusRules.formatTelephonyRat(13, 0, bandwidthCount = 3))
         assertEquals("3G", IosStatusRules.formatTelephonyRat(10, 0))
         assertEquals("E", IosStatusRules.formatTelephonyRat(2, 0))
         assertEquals("", IosStatusRules.formatTelephonyRat(0, 0))
+    }
+
+    @Test
+    fun splitRatLabel_splitsPlusDoublePlusAndLegacySuffixes() {
+        assertEquals("5G" to "++", IosStatusRules.splitRatLabel("5G++"))
+        assertEquals("5G" to "+", IosStatusRules.splitRatLabel("5G+"))
+        assertEquals("4G" to "++", IosStatusRules.splitRatLabel("4G++"))
+        assertEquals("4G" to "+", IosStatusRules.splitRatLabel("4G+"))
+        assertEquals("5G" to "A", IosStatusRules.splitRatLabel("5GA"))
+        assertEquals("4G" to "", IosStatusRules.splitRatLabel("4G"))
+    }
+
+    @Test
+    fun resolveVoiceService_distinguishesVolteVonrAndSuppressesOnWfc() {
+        assertEquals(
+            VoiceServiceType.VONR,
+            IosStatusRules.resolveVoiceService(IosStatusRules.IMS_TRANSPORT_WWAN, IosStatusRules.IMS_REG_TECH_NR, 20, WifiCallingMode.NONE)
+        )
+        assertEquals(
+            VoiceServiceType.VOLTE,
+            IosStatusRules.resolveVoiceService(IosStatusRules.IMS_TRANSPORT_WWAN, IosStatusRules.IMS_REG_TECH_LTE, 13, WifiCallingMode.NONE)
+        )
+        assertEquals(
+            VoiceServiceType.VONR,
+            IosStatusRules.resolveVoiceService(IosStatusRules.IMS_TRANSPORT_WWAN, null, 20, WifiCallingMode.NONE)
+        )
+        assertEquals(
+            VoiceServiceType.VOLTE,
+            IosStatusRules.resolveVoiceService(IosStatusRules.IMS_TRANSPORT_WWAN, null, 13, WifiCallingMode.NONE)
+        )
+        assertEquals(
+            VoiceServiceType.NONE,
+            IosStatusRules.resolveVoiceService(IosStatusRules.IMS_TRANSPORT_WLAN, IosStatusRules.IMS_REG_TECH_IWLAN, 20, WifiCallingMode.WIFI)
+        )
+        assertEquals(
+            VoiceServiceType.NONE,
+            IosStatusRules.resolveVoiceService(null, null, 13, WifiCallingMode.NONE)
+        )
+
+        val simVolte = SimSignalState(1, 0, 4, inService = true, isDataSim = false, ratLabel = "4G+", voiceService = VoiceServiceType.VOLTE)
+        val simVonr = SimSignalState(2, 1, 4, inService = true, isDataSim = true, ratLabel = "5G++", voiceService = VoiceServiceType.VONR)
+        assertEquals(
+            VoiceServiceType.VONR,
+            IosStatusRules.resolveVisibleVoiceService(NetworkDisplayState(sims = listOf(simVolte, simVonr)))
+        )
+        assertEquals(
+            VoiceServiceType.NONE,
+            IosStatusRules.resolveVisibleVoiceService(NetworkDisplayState(airplaneMode = true, sims = listOf(simVonr)))
+        )
+    }
+
+    @Test
+    fun formatNetworkSpeed_formatsCompactValueAndUnit() {
+        assertEquals("0" to "KB/s", IosStatusRules.formatNetworkSpeed(0))
+        assertEquals("512" to "B/s", IosStatusRules.formatNetworkSpeed(512))
+        assertEquals("1.5" to "KB/s", IosStatusRules.formatNetworkSpeed(1536))
+        assertEquals("450" to "KB/s", IosStatusRules.formatNetworkSpeed(450 * 1024L))
+        assertEquals("4.5" to "MB/s", IosStatusRules.formatNetworkSpeed((4.5 * 1024 * 1024).toLong()))
+        assertEquals("128" to "MB/s", IosStatusRules.formatNetworkSpeed(128 * 1024 * 1024L))
+        assertEquals("1.2" to "GB/s", IosStatusRules.formatNetworkSpeed((1.2 * 1024 * 1024 * 1024).toLong()))
     }
 
     @Test
@@ -258,11 +329,19 @@ class IosStatusModelsTest {
     }
 
     @Test
-    fun resolveLeadingAccessory_prioritizesFocusOverSilentLikeDynamicIsland() {
+    fun resolveLeadingAccessory_prioritizesFocusOverSilentAndVibrate() {
         assertEquals(LeadingAccessory.NONE, IosStatusRules.resolveLeadingAccessory(NetworkDisplayState()))
+        assertEquals(
+            LeadingAccessory.VIBRATE,
+            IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(vibrateOn = true))
+        )
         assertEquals(
             LeadingAccessory.SILENT,
             IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(silentOn = true))
+        )
+        assertEquals(
+            LeadingAccessory.SILENT,
+            IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(silentOn = true, vibrateOn = true))
         )
         assertEquals(
             LeadingAccessory.FOCUS,
@@ -270,7 +349,7 @@ class IosStatusModelsTest {
         )
         assertEquals(
             LeadingAccessory.FOCUS,
-            IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(focusOn = true, silentOn = true))
+            IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(focusOn = true, silentOn = true, vibrateOn = true))
         )
     }
 

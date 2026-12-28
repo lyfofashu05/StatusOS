@@ -164,8 +164,12 @@ jobs:
           ## VTIOS ${VERSION_NAME}
 
           ### Changes
-          - **Status bar padding**: Adapted left and right status bar padding to match the device's stock padding instead of centering the clock and trailing cluster inside wide virtual-island ears. Only shifts away when an active Atomic Island encroaches.
-          - **Full English localization**: Translated app UI, status text, Quick Settings Wi-Fi Calling tile labels, carrier status labels, dual-SIM badges (\`P\` / \`S\`), toasts, and logs to English (while keeping CN ROM carrier matching for compatibility).
+          - **Vibrate icon**: Separate bold vibrate glyph when ringer mode is set to Vibrate (priority: Focus > Silent > Vibrate).
+          - **4G+, 4G++, 5G+, 5G++ badges**: Carrier aggregation & NR Advanced detection using \`TelephonyDisplayInfo\` and \`ServiceState\` (\`isUsingCarrierAggregation\` / \`cellBandwidths\`), rendered with crisp superscript \`+\` / \`++\`.
+          - **VoLTE & VoNR badges**: Stacked compact \`Vo/LTE\` and \`Vo/NR\` indicators driven by IMS registration technology (toggleable in settings).
+          - **Real-time network speed indicator**: Compact 2-line \`TrafficStats\` speed meter (paused when screen is off, toggleable in settings).
+          - **Lockscreen padding parity**: Mirrors the exact unlocked status bar start & end insets onto the lockscreen status bar so both match identically.
+          - **Full English localization & stock-adapted padding**: Retained from \`2.3.2-beta.1\`.
 
           ### Assets
           EOF

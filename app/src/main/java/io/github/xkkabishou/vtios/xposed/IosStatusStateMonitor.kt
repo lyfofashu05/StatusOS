@@ -12,6 +12,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TrafficStats
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -20,7 +21,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.PowerManager
 import android.os.RemoteException
+import android.os.SystemClock
 import android.provider.Settings
 import android.telephony.CarrierConfigManager
 import android.telephony.ServiceState
@@ -46,6 +49,7 @@ import io.github.xkkabishou.vtios.model.BatteryDisplayState
 import io.github.xkkabishou.vtios.model.IosStatusRules
 import io.github.xkkabishou.vtios.model.NetworkDisplayState
 import io.github.xkkabishou.vtios.model.SimSignalState
+import io.github.xkkabishou.vtios.model.VoiceServiceType
 import io.github.xkkabishou.vtios.model.WifiCallingMode
 import io.github.xkkabishou.vtios.xposed.ui.NetworkStateView
 import java.lang.ref.WeakReference
@@ -53,7 +57,7 @@ import java.lang.reflect.Method
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
-/** 监听系统界面的蜂窝、Wi-Fi、飞行模式与预览状态。 */
+/** Monitors SystemUI cellular, Wi-Fi, IMS/VoLTE/VoNR, ringer, network speed, and airplane mode state. */
 object IosStatusStateMonitor {
 
     data class PreviewOverride(
@@ -75,7 +79,10 @@ object IosStatusStateMonitor {
         val batCharging: Boolean? = null,
         val batPowerSave: Boolean? = null,
         val focus: Boolean? = null,
-        val silent: Boolean? = null
+        val silent: Boolean? = null,
+        val vibrate: Boolean? = null,
+        val speedBps: Long? = null,
+        val voiceService: VoiceServiceType? = null
     )
 
     private data class ImsRegSnapshot(
@@ -105,6 +112,7 @@ object IosStatusStateMonitor {
     private val activeImsStateCallbacks = ConcurrentHashMap<Int, Any>()
     private val activeImsRegCallbacks = ConcurrentHashMap<Int, Any>()
     private val imsRegMap = ConcurrentHashMap<Int, ImsRegSnapshot>()
+    private val simOverrideTypeMap = ConcurrentHashMap<Int, Int>()
     private val vivoVowifiBySlot = ConcurrentHashMap<Int, Boolean>()
     private val wfcEnabledSubIds = ConcurrentHashMap.newKeySet<Int>()
     private val wifiNetworks = ConcurrentHashMap<Network, Int>()
@@ -151,10 +159,40 @@ object IosStatusStateMonitor {
     @Volatile
     private var silentOn = false
 
-    /** 专注或静音状态变化时，在主线程通知时钟更新附加图标。 */
+    @Volatile
+    private var vibrateOn = false
+
+    @Volatile
+    private var screenInteractive = true
+
+    @Volatile
+    private var lastTrafficBytes: Long = -1L
+
+    @Volatile
+    private var lastTrafficTimeMs: Long = 0L
+
+    @Volatile
+    private var networkSpeedBytesPerSec: Long = -1L
+
+    @Volatile
+    private var speedPolling = false
+
+    private val speedPollRunnable = object : Runnable {
+        override fun run() {
+            val enabled = hookConfig?.let { it.isEnabled() && it.isShowNetworkSpeed() } == true
+            if (!enabled || !screenInteractive) {
+                stopSpeedPolling(clearValue = !enabled)
+                return
+            }
+            sampleNetworkSpeed()
+            mainHandler.postDelayed(this, NETWORK_SPEED_INTERVAL_MS)
+        }
+    }
+
+    /** Called on the main thread when Focus, Silent, or Vibrate state changes. */
     var onIndicatorsChanged: (() -> Unit)? = null
 
-    /** 解析后的 [NetworkDisplayState] 变化时，在主线程通知视图刷新。 */
+    /** Called on the main thread when [NetworkDisplayState] updates. */
     var onNetworkStateChanged: ((NetworkDisplayState) -> Unit)? = null
 
     @Volatile
@@ -198,9 +236,13 @@ object IosStatusStateMonitor {
             vivoImsStateAction = resolveVivoImsStateAction(app)
 
             readAirplaneMode(app)
+            screenInteractive = runCatching {
+                app.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            }.getOrDefault(true)
             registerConnectivity(app)
             registerTelephony(app)
             registerReceiversAndObservers(app)
+            syncSpeedPolling()
             recomputeAndDispatch()
         }
     }
@@ -386,6 +428,7 @@ object IosStatusStateMonitor {
                             runCatching { baseTel.createForSubscriptionId(subId).unregisterTelephonyCallback(cb) }
                         }
                     }
+                    simOverrideTypeMap.remove(subId)
                     unregisterImsMonitoring(context, subId)
                     simMap.remove(subId)?.let { removed ->
                         if (activeList.none { it.simSlotIndex == removed.slotIndex }) {
@@ -418,9 +461,18 @@ object IosStatusStateMonitor {
 
                     if (!simMap.containsKey(subId)) {
                         val initLevel = runCatching { tm.signalStrength?.level ?: 4 }.getOrDefault(4).coerceIn(0, 4)
-                        val initService = runCatching { tm.serviceState?.state == ServiceState.STATE_IN_SERVICE }.getOrDefault(true)
+                        val initSs = runCatching { tm.serviceState }.getOrNull()
+                        val initService = initSs?.let { it.state == ServiceState.STATE_IN_SERVICE } ?: true
+                        val initCa = readCarrierAggregation(initSs)
+                        val initBwCount = readBandwidthCount(initSs)
                         @Suppress("DEPRECATION")
-                        val initRat = runCatching { IosStatusRules.formatTelephonyRat(tm.dataNetworkType, 0) }.getOrDefault("")
+                        val initNetType = runCatching { tm.dataNetworkType }.getOrDefault(0)
+                        val initRat = IosStatusRules.formatTelephonyRat(
+                            initNetType,
+                            simOverrideTypeMap[subId] ?: 0,
+                            initCa,
+                            initBwCount
+                        )
                         if (!vivoVowifiBySlot.containsKey(slot)) {
                             queryVivoVowifiStatus(subId)?.let { vivoVowifiBySlot[slot] = it }
                         }
@@ -432,7 +484,10 @@ object IosStatusStateMonitor {
                             isDataSim = subId == defaultDataSubId,
                             ratLabel = initRat,
                             carrierName = resolvedCarrier,
-                            homeCarrierName = resolvedHomeCarrier
+                            homeCarrierName = resolvedHomeCarrier,
+                            networkType = initNetType,
+                            carrierAggregation = initCa,
+                            bandwidthCount = initBwCount
                         )
                     } else {
                         simMap[subId]?.let { cur ->
@@ -460,6 +515,8 @@ object IosStatusStateMonitor {
                             override fun onServiceStateChanged(serviceState: ServiceState) {
                                 val cur = simMap[subId] ?: return
                                 val inSvc = serviceState.state == ServiceState.STATE_IN_SERVICE
+                                val ca = readCarrierAggregation(serviceState)
+                                val bwCount = readBandwidthCount(serviceState)
                                 val refreshedCarrier = if (inSvc) {
                                     IosStatusRules.resolveCarrierName(
                                         carrierName = serviceState.operatorAlphaShort?.toString(),
@@ -479,17 +536,37 @@ object IosStatusStateMonitor {
                                         )
                                     }
                                 }
-                                simMap[subId] = cur.copy(inService = inSvc, carrierName = refreshedCarrier)
+                                val rat = IosStatusRules.formatTelephonyRat(
+                                    cur.networkType,
+                                    simOverrideTypeMap[subId] ?: 0,
+                                    ca,
+                                    bwCount
+                                )
+                                simMap[subId] = cur.copy(
+                                    inService = inSvc,
+                                    carrierName = refreshedCarrier,
+                                    carrierAggregation = ca,
+                                    bandwidthCount = bwCount,
+                                    ratLabel = rat
+                                )
                                 recomputeAndDispatch()
                             }
 
                             override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
                                 val cur = simMap[subId] ?: return
+                                val netType = telephonyDisplayInfo.networkType
+                                val overrideType = telephonyDisplayInfo.overrideNetworkType
+                                simOverrideTypeMap[subId] = overrideType
                                 val rat = IosStatusRules.formatTelephonyRat(
-                                    telephonyDisplayInfo.networkType,
-                                    telephonyDisplayInfo.overrideNetworkType
+                                    netType,
+                                    overrideType,
+                                    cur.carrierAggregation,
+                                    cur.bandwidthCount
                                 )
-                                simMap[subId] = cur.copy(ratLabel = rat)
+                                simMap[subId] = cur.copy(
+                                    networkType = netType,
+                                    ratLabel = rat
+                                )
                                 recomputeAndDispatch()
                             }
                         }
@@ -671,6 +748,82 @@ object IosStatusStateMonitor {
         )
     }
 
+    private fun readCarrierAggregation(serviceState: ServiceState?): Boolean {
+        if (serviceState == null) return false
+        return runCatching {
+            XposedHelpers.callMethod(serviceState, "isUsingCarrierAggregation") as? Boolean
+        }.getOrDefault(false) ?: false
+    }
+
+    private fun readBandwidthCount(serviceState: ServiceState?): Int {
+        if (serviceState == null) return 0
+        return runCatching {
+            serviceState.cellBandwidths?.count { it > 0 } ?: 0
+        }.getOrDefault(0)
+    }
+
+    private fun resolveEffectiveVoiceService(sim: SimSignalState, wfcMode: WifiCallingMode): VoiceServiceType {
+        val snap = imsRegMap[sim.subId]
+        return IosStatusRules.resolveVoiceService(
+            imsTransportType = snap?.transportType,
+            imsRegistrationTech = snap?.regTech,
+            networkType = sim.networkType,
+            wifiCallingMode = wfcMode
+        )
+    }
+
+    private fun syncSpeedPolling() {
+        val enabled = hookConfig?.let { it.isEnabled() && it.isShowNetworkSpeed() } == true
+        if (!enabled || !screenInteractive) {
+            stopSpeedPolling(clearValue = !enabled)
+            return
+        }
+        if (speedPolling) return
+        speedPolling = true
+        lastTrafficBytes = -1L
+        lastTrafficTimeMs = 0L
+        mainHandler.removeCallbacks(speedPollRunnable)
+        mainHandler.post(speedPollRunnable)
+    }
+
+    private fun stopSpeedPolling(clearValue: Boolean) {
+        speedPolling = false
+        mainHandler.removeCallbacks(speedPollRunnable)
+        lastTrafficBytes = -1L
+        lastTrafficTimeMs = 0L
+        if (clearValue && networkSpeedBytesPerSec >= 0L) {
+            networkSpeedBytesPerSec = -1L
+            recomputeAndDispatch()
+        }
+    }
+
+    private fun sampleNetworkSpeed() {
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
+            if (networkSpeedBytesPerSec != -1L) {
+                networkSpeedBytesPerSec = -1L
+                recomputeAndDispatch()
+            }
+            return
+        }
+        val total = rx + tx
+        val now = SystemClock.elapsedRealtime()
+        val prevBytes = lastTrafficBytes
+        val prevTime = lastTrafficTimeMs
+        lastTrafficBytes = total
+        lastTrafficTimeMs = now
+        val nextSpeed = if (prevBytes < 0L || prevTime <= 0L || now <= prevTime || total < prevBytes) {
+            0L
+        } else {
+            ((total - prevBytes) * 1000L) / (now - prevTime)
+        }
+        if (nextSpeed != networkSpeedBytesPerSec) {
+            networkSpeedBytesPerSec = nextSpeed
+            recomputeAndDispatch()
+        }
+    }
+
     private fun refreshVpn() {
         val active = vpnNetworks.isNotEmpty()
         if (active != vpnActive) {
@@ -681,12 +834,15 @@ object IosStatusStateMonitor {
 
     private fun readIndicators(context: Context): Boolean {
         val focus = runCatching { Settings.Global.getInt(context.contentResolver, "zen_mode", 0) != 0 }.getOrDefault(false)
-        val silent = runCatching {
-            context.getSystemService(AudioManager::class.java)?.ringerMode != AudioManager.RINGER_MODE_NORMAL
-        }.getOrDefault(false)
-        val changed = focus != focusOn || silent != silentOn
+        val ringerMode = runCatching {
+            context.getSystemService(AudioManager::class.java)?.ringerMode
+        }.getOrNull()
+        val silent = ringerMode == AudioManager.RINGER_MODE_SILENT
+        val vibrate = ringerMode == AudioManager.RINGER_MODE_VIBRATE
+        val changed = focus != focusOn || silent != silentOn || vibrate != vibrateOn
         focusOn = focus
         silentOn = silent
+        vibrateOn = vibrate
         return changed
     }
 
@@ -744,6 +900,8 @@ object IosStatusStateMonitor {
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction("android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED")
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(WifiManager.RSSI_CHANGED_ACTION)
@@ -763,6 +921,14 @@ object IosStatusStateMonitor {
                     Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
                         readAirplaneMode(context)
                         recomputeAndDispatch()
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenInteractive = true
+                        syncSpeedPolling()
+                    }
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenInteractive = false
+                        stopSpeedPolling(clearValue = false)
                     }
                     "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED" -> {
                         defaultDataSubId = SubscriptionManager.getDefaultDataSubscriptionId()
@@ -791,6 +957,7 @@ object IosStatusStateMonitor {
                     }
                     IosBarConfig.ACTION_RELOAD_CONFIG -> {
                         hookConfig?.forceReload()
+                        syncSpeedPolling()
                         onConfigReloaded?.invoke()
                         recomputeAndDispatch()
                         invalidateBatteryViews()
@@ -871,7 +1038,16 @@ object IosStatusStateMonitor {
             batCharging = if (intent.hasExtra("bat_charging")) intent.getBooleanExtra("bat_charging", false) else current.batCharging,
             batPowerSave = if (intent.hasExtra("bat_powersave")) intent.getBooleanExtra("bat_powersave", false) else current.batPowerSave,
             focus = if (intent.hasExtra("focus")) intent.getBooleanExtra("focus", false) else current.focus,
-            silent = if (intent.hasExtra("silent")) intent.getBooleanExtra("silent", false) else current.silent
+            silent = if (intent.hasExtra("silent")) intent.getBooleanExtra("silent", false) else current.silent,
+            vibrate = if (intent.hasExtra("vibrate")) intent.getBooleanExtra("vibrate", false) else current.vibrate,
+            speedBps = if (intent.hasExtra("speed_bps")) intent.getLongExtra("speed_bps", -1L) else current.speedBps,
+            voiceService = if (intent.hasExtra("voice_service")) {
+                when (intent.getStringExtra("voice_service")?.trim()?.lowercase()) {
+                    "vonr", "vo5g" -> VoiceServiceType.VONR
+                    "volte" -> VoiceServiceType.VOLTE
+                    else -> VoiceServiceType.NONE
+                }
+            } else current.voiceService
         )
         recomputeAndDispatch()
         invalidateBatteryViews()
@@ -1060,7 +1236,11 @@ object IosStatusStateMonitor {
         val ov = previewOverride
         val baseSims = simMap.values
             .sortedBy { it.slotIndex }
-            .map { sim -> sim.copy(wifiCallingMode = resolveEffectiveWifiCallingMode(sim)) }
+            .map { sim ->
+                val wfcMode = resolveEffectiveWifiCallingMode(sim)
+                val voice = resolveEffectiveVoiceService(sim, wfcMode)
+                sim.copy(wifiCallingMode = wfcMode, voiceService = voice)
+            }
         val resolvedSims = if (!ov.active) {
             baseSims
         } else {
@@ -1083,7 +1263,8 @@ object IosStatusStateMonitor {
                 ratLabel = rat,
                 carrierName = s1Carrier,
                 homeCarrierName = s1Carrier,
-                wifiCallingMode = ov.sim1Wfc ?: WifiCallingMode.NONE
+                wifiCallingMode = ov.sim1Wfc ?: WifiCallingMode.NONE,
+                voiceService = ov.voiceService ?: VoiceServiceType.NONE
             )
             if (wantDual) {
                 val s2 = SimSignalState(
@@ -1095,7 +1276,8 @@ object IosStatusStateMonitor {
                     ratLabel = rat,
                     carrierName = s2Carrier,
                     homeCarrierName = s2Carrier,
-                    wifiCallingMode = ov.sim2Wfc ?: WifiCallingMode.NONE
+                    wifiCallingMode = ov.sim2Wfc ?: WifiCallingMode.NONE,
+                    voiceService = ov.voiceService ?: VoiceServiceType.NONE
                 )
                 listOf(s1, s2)
             } else {
@@ -1114,7 +1296,9 @@ object IosStatusStateMonitor {
             sims = resolvedSims,
             vpnActive = vpnActive,
             focusOn = ov.focus ?: focusOn,
-            silentOn = ov.silent ?: silentOn
+            silentOn = ov.silent ?: silentOn,
+            vibrateOn = ov.vibrate ?: vibrateOn,
+            networkSpeedBytesPerSec = ov.speedBps ?: networkSpeedBytesPerSec
         )
         currentState = next
 
@@ -1150,5 +1334,6 @@ object IosStatusStateMonitor {
     private const val CLS_SIM_AND_NETWORK_HELPER = "com.vivo.systemui.statusbar.network.SIMAndNetworkHelper"
     private const val KEY_WFC_SPN_STRING = "wfc_spn_string"
     private const val WFC_RESULT_DISPLAY_MS = 10_000L
+    private const val NETWORK_SPEED_INTERVAL_MS = 1_500L
     private const val DEFAULT_VALID_WIFI_RSSI = -60
 }

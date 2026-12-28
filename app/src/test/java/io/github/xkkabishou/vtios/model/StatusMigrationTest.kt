@@ -33,7 +33,7 @@ class StatusMigrationTest {
         assertEquals("4G", Rules.resolveVisibleRatLabel(state))
         assertNull(Rules.resolveVisibleRatLabel(state.copy(sims = listOf(primary))))
         assertNull(Rules.resolveVisibleRatLabel(state.copy(sims = listOf(secondary.copy(ratLabel = "")))))
-        assertEquals("4G", Rules.formatTelephonyRat(13, 2))
+        assertEquals("4G++", Rules.formatTelephonyRat(13, 2))
         assertFalse(Rules.isEligibleWifiNetwork(false, false, true, true, true, true))
     }
 

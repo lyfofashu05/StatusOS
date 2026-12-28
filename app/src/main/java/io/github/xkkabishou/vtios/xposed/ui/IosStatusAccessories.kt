@@ -13,6 +13,11 @@ import kotlin.math.ceil
 object IosStatusGlyphs {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val path = Path()
     private val cut = Path()
     private val slashPath = Path()
@@ -68,6 +73,33 @@ object IosStatusGlyphs {
         canvas.drawPath(path, paint)
     }
 
+    /**
+     * Draw a bold rounded smartphone body flanked by symmetrical vibration wave arcs.
+     * Matches the visual weight and bounding box of [drawMoon] and [drawBellSlash].
+     */
+    fun drawVibrate(canvas: Canvas, left: Float, top: Float, size: Float, color: Int) {
+        val s = size
+        paint.color = color
+        // Solid phone silhouette centered inside the icon square.
+        rect.set(left + s * 0.30f, top + s * 0.14f, left + s * 0.70f, top + s * 0.86f)
+        canvas.drawRoundRect(rect, s * 0.085f, s * 0.085f, paint)
+
+        // Two symmetrical curved vibration lines on each side.
+        wavePaint.strokeWidth = s * 0.075f
+        wavePaint.color = color
+        val cy = top + s * 0.50f
+        // Inner arcs.
+        rect.set(left + s * 0.14f, cy - s * 0.24f, left + s * 0.36f, cy + s * 0.24f)
+        canvas.drawArc(rect, 130f, 100f, false, wavePaint)
+        rect.set(left + s * 0.64f, cy - s * 0.24f, left + s * 0.86f, cy + s * 0.24f)
+        canvas.drawArc(rect, -50f, 100f, false, wavePaint)
+        // Outer shorter arcs.
+        rect.set(left + s * 0.02f, cy - s * 0.17f, left + s * 0.20f, cy + s * 0.17f)
+        canvas.drawArc(rect, 130f, 100f, false, wavePaint)
+        rect.set(left + s * 0.80f, cy - s * 0.17f, left + s * 0.98f, cy + s * 0.17f)
+        canvas.drawArc(rect, -50f, 100f, false, wavePaint)
+    }
+
     private fun buildRoundedSlash(out: Path, cx: Float, cy: Float, length: Float, thickness: Float) {
         out.reset()
         val halfL = length * 0.5f
@@ -80,8 +112,7 @@ object IosStatusGlyphs {
 }
 
 /**
- * 图标作为时钟文字的一部分整体居中。
- * 参考图标宽 13 pt，与数字可见边缘相距约 4.7 pt。
+ * Icon rendered inline with the clock text so both center/align together.
  */
 class IosStatusAccessorySpan(
     val kind: Kind,
@@ -89,7 +120,7 @@ class IosStatusAccessorySpan(
     private val sizePx: Float
 ) : ReplacementSpan() {
 
-    enum class Kind { SILENT, FOCUS }
+    enum class Kind { VIBRATE, SILENT, FOCUS }
 
     private val digitBounds = Rect()
 
@@ -110,6 +141,7 @@ class IosStatusAccessorySpan(
         paint.getTextBounds("0", 0, 1, digitBounds)
         val glyphTop = y + digitBounds.exactCenterY() - sizePx * 0.5f
         when (kind) {
+            Kind.VIBRATE -> IosStatusGlyphs.drawVibrate(canvas, x + gapPx, glyphTop, sizePx, paint.color)
             Kind.SILENT -> IosStatusGlyphs.drawBellSlash(canvas, x + gapPx, glyphTop, sizePx, paint.color)
             Kind.FOCUS -> IosStatusGlyphs.drawMoon(canvas, x + gapPx, glyphTop, sizePx, paint.color)
         }

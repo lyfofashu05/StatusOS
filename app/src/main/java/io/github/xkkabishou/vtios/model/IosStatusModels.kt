@@ -52,6 +52,12 @@ data class ControlCenterRow(
     val text: String
 )
 
+enum class VoiceServiceType {
+    NONE,
+    VOLTE,
+    VONR
+}
+
 data class SimSignalState(
     val subId: Int,
     val slotIndex: Int,
@@ -61,7 +67,11 @@ data class SimSignalState(
     val ratLabel: String,
     val carrierName: String = "",
     val wifiCallingMode: WifiCallingMode = WifiCallingMode.NONE,
-    val homeCarrierName: String = ""
+    val homeCarrierName: String = "",
+    val networkType: Int = 0,
+    val carrierAggregation: Boolean = false,
+    val bandwidthCount: Int = 0,
+    val voiceService: VoiceServiceType = VoiceServiceType.NONE
 )
 
 data class ClusterSlotVisibility(
@@ -76,10 +86,14 @@ data class NetworkDisplayState(
     val wifiLevel: Int = 0,
     val sims: List<SimSignalState> = emptyList(),
     val vpnActive: Boolean = false,
-    /** 开启专注或勿扰模式时，在时钟旁和控制中心第二行显示月亮。 */
+    /** Focus / DND moon indicator shown next to the clock and on row 2 in Control Center. */
     val focusOn: Boolean = false,
-    /** 振动和静音共用时钟旁的静音铃铛。 */
-    val silentOn: Boolean = false
+    /** Silent bell-slash indicator shown next to the clock when ringer mode is SILENT. */
+    val silentOn: Boolean = false,
+    /** Vibrate icon shown next to the clock when ringer mode is VIBRATE. */
+    val vibrateOn: Boolean = false,
+    /** Combined RX+TX network speed in bytes/sec, or negative when hidden/unavailable. */
+    val networkSpeedBytesPerSec: Long = -1L
 )
 
 data class BatteryDisplayState(
@@ -99,6 +113,7 @@ enum class BatteryTone {
 
 enum class LeadingAccessory {
     NONE,
+    VIBRATE,
     SILENT,
     FOCUS
 }
@@ -412,14 +427,46 @@ object IosStatusRules {
     fun isSimEffectivelyInService(sim: SimSignalState): Boolean =
         sim.inService && !isEmergencyOrNoServiceLabel(sim.carrierName)
 
-    /** 时间旁只有一个附加图标的位置，专注或勿扰模式优先于静音。 */
+    /** Only one leading accessory fits beside the clock: Focus > Silent > Vibrate. */
     fun resolveLeadingAccessory(state: NetworkDisplayState): LeadingAccessory = when {
         state.focusOn -> LeadingAccessory.FOCUS
         state.silentOn -> LeadingAccessory.SILENT
+        state.vibrateOn -> LeadingAccessory.VIBRATE
         else -> LeadingAccessory.NONE
     }
 
-    /** 根据电池状态选择胶囊填充色。 */
+    /** Determine VoLTE / VoNR state from IMS registration attributes and cellular RAT. */
+    fun resolveVoiceService(
+        imsTransportType: Int?,
+        imsRegistrationTech: Int?,
+        networkType: Int,
+        wifiCallingMode: WifiCallingMode
+    ): VoiceServiceType {
+        if (wifiCallingMode != WifiCallingMode.NONE) return VoiceServiceType.NONE
+        if (imsRegistrationTech == IMS_REG_TECH_NR) return VoiceServiceType.VONR
+        if (imsRegistrationTech == IMS_REG_TECH_LTE) return VoiceServiceType.VOLTE
+        if (imsTransportType == IMS_TRANSPORT_WWAN) {
+            return when (networkType) {
+                NETWORK_TYPE_NR -> VoiceServiceType.VONR
+                NETWORK_TYPE_LTE, NETWORK_TYPE_LTE_CA -> VoiceServiceType.VOLTE
+                else -> VoiceServiceType.NONE
+            }
+        }
+        return VoiceServiceType.NONE
+    }
+
+    /** Pick the status bar VoNR / VoLTE badge to display (prefers data SIM, otherwise VoNR > VoLTE). */
+    fun resolveVisibleVoiceService(state: NetworkDisplayState): VoiceServiceType {
+        if (state.airplaneMode) return VoiceServiceType.NONE
+        val ordered = orderSimsForIos(state.sims).filter { it.inService && it.voiceService != VoiceServiceType.NONE }
+        val dataSimVoice = ordered.firstOrNull { it.isDataSim }?.voiceService
+        if (dataSimVoice != null) return dataSimVoice
+        if (ordered.any { it.voiceService == VoiceServiceType.VONR }) return VoiceServiceType.VONR
+        if (ordered.any { it.voiceService == VoiceServiceType.VOLTE }) return VoiceServiceType.VOLTE
+        return VoiceServiceType.NONE
+    }
+
+    /** Choose battery capsule fill color from charging/power-save/low-battery priority. */
     fun resolveBatteryVisualTone(state: BatteryDisplayState): BatteryTone = when {
         state.pluggedIn -> BatteryTone.CHARGING_GREEN
         state.powerSave -> BatteryTone.POWER_SAVE_YELLOW
@@ -427,21 +474,75 @@ object IosStatusRules {
         else -> BatteryTone.NORMAL
     }
 
-    /** 将 Android 的基础网络类型与覆盖类型组合为紧凑制式标签。 */
-    fun formatTelephonyRat(networkType: Int, overrideNetworkType: Int): String = when (overrideNetworkType) {
-        OVERRIDE_NETWORK_TYPE_NR_ADVANCED -> "5GA"
-        OVERRIDE_NETWORK_TYPE_NR_NSA,
-        OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE -> "5G"
-        OVERRIDE_NETWORK_TYPE_LTE_CA,
-        OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO -> "4G"
+    /**
+     * Format cellular RAT with carrier aggregation / NR advanced suffixes:
+     * 5G++, 5G+, 5G, 4G++, 4G+, 4G, 3G, E.
+     */
+    fun formatTelephonyRat(
+        networkType: Int,
+        overrideNetworkType: Int,
+        carrierAggregation: Boolean = false,
+        bandwidthCount: Int = 0
+    ): String = when (overrideNetworkType) {
+        OVERRIDE_NETWORK_TYPE_NR_ADVANCED -> {
+            if (bandwidthCount >= 3 || (carrierAggregation && bandwidthCount >= 2)) "5G++" else "5G+"
+        }
+        OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE -> "5G+"
+        OVERRIDE_NETWORK_TYPE_NR_NSA -> {
+            if (carrierAggregation || bandwidthCount >= 2) "5G+" else "5G"
+        }
+        OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO -> "4G++"
+        OVERRIDE_NETWORK_TYPE_LTE_CA -> {
+            if (bandwidthCount >= 3) "4G++" else "4G+"
+        }
         else -> when (networkType) {
-            NETWORK_TYPE_NR -> "5G"
-            NETWORK_TYPE_LTE, NETWORK_TYPE_LTE_CA -> "4G"
+            NETWORK_TYPE_NR -> when {
+                bandwidthCount >= 3 -> "5G++"
+                carrierAggregation || bandwidthCount >= 2 -> "5G+"
+                else -> "5G"
+            }
+            NETWORK_TYPE_LTE, NETWORK_TYPE_LTE_CA -> when {
+                bandwidthCount >= 3 -> "4G++"
+                carrierAggregation || bandwidthCount >= 2 -> "4G+"
+                else -> "4G"
+            }
             NETWORK_TYPE_UMTS, NETWORK_TYPE_HSDPA, NETWORK_TYPE_HSUPA,
             NETWORK_TYPE_HSPA, NETWORK_TYPE_HSPAP -> "3G"
             NETWORK_TYPE_EDGE, NETWORK_TYPE_GPRS -> "E"
             else -> ""
         }
+    }
+
+    /** Split RAT label into main text and compact suffix (+, ++, or A). */
+    fun splitRatLabel(label: String): Pair<String, String> = when {
+        label.endsWith("++") -> label.dropLast(2) to "++"
+        label.endsWith("+") -> label.dropLast(1) to "+"
+        label == "5GA" -> "5G" to "A"
+        else -> label to ""
+    }
+
+    /** Format combined network speed (bytes/sec) into compact two-line (value, unit) strings. */
+    fun formatNetworkSpeed(bytesPerSec: Long): Pair<String, String> {
+        val bps = bytesPerSec.coerceAtLeast(0L)
+        if (bps < 1024L) {
+            return if (bps == 0L) "0" to "KB/s" else bps.toString() to "B/s"
+        }
+        val kbps = bps / 1024.0
+        if (kbps < 100.0) {
+            return String.format(java.util.Locale.US, "%.1f", kbps) to "KB/s"
+        }
+        if (kbps < 1024.0) {
+            return kotlin.math.round(kbps).toInt().toString() to "KB/s"
+        }
+        val mbps = kbps / 1024.0
+        if (mbps < 100.0) {
+            return String.format(java.util.Locale.US, "%.1f", mbps) to "MB/s"
+        }
+        if (mbps < 1024.0) {
+            return kotlin.math.round(mbps).toInt().toString() to "MB/s"
+        }
+        val gbps = mbps / 1024.0
+        return String.format(java.util.Locale.US, "%.1f", gbps) to "GB/s"
     }
 
     /**

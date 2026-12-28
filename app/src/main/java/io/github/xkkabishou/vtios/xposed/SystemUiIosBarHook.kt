@@ -89,6 +89,11 @@ object SystemUiIosBarHook {
     private val trackedQsIconContainers = WeakHashMap<View, Boolean>()
     private val stockSbPadding = WeakHashMap<View, Pair<Int, Int>>()
     private val stockClockPadding = WeakHashMap<TextView, Pair<Int, Int>>()
+    private val stockKeyguardCarrierMargin = WeakHashMap<TextView, Int>()
+    @Volatile
+    private var unlockedStartInsetPx: Int = -1
+    @Volatile
+    private var unlockedEndInsetPx: Int = -1
     private val trackedKeyguardCarriers = WeakHashMap<TextView, Int>()
     private val keyguardCarrierOverridden = WeakHashMap<TextView, Boolean>()
     private var updatingKeyguardCarrier = false
@@ -132,6 +137,8 @@ object SystemUiIosBarHook {
     private fun refreshAllTrackedViews(config: HookConfig) {
         val scale = config.getScaleFactor()
         val dualStacked = config.isDualSimStacked()
+        val showVolte = config.isShowVolteVonr()
+        val showSpeed = config.isShowNetworkSpeed()
         synchronized(trackedBars) {
             trackedBars.removeAll { it.get() == null }
             trackedBars.forEach { ref ->
@@ -154,7 +161,7 @@ object SystemUiIosBarHook {
             trackedClusters.forEach { ref ->
                 val cluster = ref.get() ?: return@forEach
                 cluster.post {
-                    cluster.updateStyle(scale, dualStacked)
+                    cluster.updateStyle(scale, dualStacked, showVolte, showSpeed)
                 }
             }
         }
@@ -783,7 +790,9 @@ object SystemUiIosBarHook {
                 }
                 cluster.updateStyle(
                     scaleFactor = config.getScaleFactor(),
-                    dualSimStackedEnabled = config.isDualSimStacked()
+                    dualSimStackedEnabled = config.isDualSimStacked(),
+                    volteVonrEnabled = config.isShowVolteVonr(),
+                    networkSpeedEnabled = config.isShowNetworkSpeed()
                 )
                 cluster.onLayoutBoundsChanged = {
                     layoutEndGroup(bar, config)
@@ -817,12 +826,26 @@ object SystemUiIosBarHook {
             }
         }
 
-        // Preserve stock status_bar_contents padding so left/right insets match the device's stock status bar.
+        // Preserve stock status_bar_contents padding on unlocked bar, and mirror those exact
+        // effective insets onto the lockscreen bar so both match pixel-for-pixel.
         val sbContentsId = resolveSbContentsId(res, pkg)
         val sbContents = if (sbContentsId != 0) bar.findViewById<View>(sbContentsId) else null
         if (sbContents != null) {
             val stockPad = rememberStockSbPadding(sbContents)
             if (enabled) {
+                if (!isKeyguard) {
+                    captureUnlockedInsets(bar, sbContents, stockPad)
+                } else if (unlockedStartInsetPx >= 0) {
+                    val targetKgStart = (unlockedStartInsetPx - bar.paddingStart).coerceAtLeast(0)
+                    if (sbContents.paddingStart != targetKgStart) {
+                        sbContents.setPaddingRelative(
+                            targetKgStart,
+                            sbContents.paddingTop,
+                            sbContents.paddingEnd,
+                            sbContents.paddingBottom
+                        )
+                    }
+                }
                 if (systemIcons != null) {
                     if (trackedEndLayoutListeners.put(systemIcons, true) == null) {
                         systemIcons.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -895,10 +918,32 @@ object SystemUiIosBarHook {
             }
             val carrierId = res.getIdentifier("keyguard_carrier_text", "id", pkg)
             val carrier = if (carrierId != 0) bar.findViewById<TextView>(carrierId) else null
-            if (carrier != null && enabled && config.isIosClockLayout()) {
-                carrier.typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                carrier.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f * config.getScaleFactor())
-                carrier.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            if (carrier != null) {
+                val origMargin = synchronized(stockKeyguardCarrierMargin) {
+                    stockKeyguardCarrierMargin.getOrPut(carrier) {
+                        (carrier.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
+                    }
+                }
+                if (enabled && config.isIosClockLayout()) {
+                    carrier.typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+                    carrier.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f * config.getScaleFactor())
+                    carrier.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    if (unlockedStartInsetPx >= 0) {
+                        (carrier.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                            if (mlp.marginStart != 0) {
+                                mlp.marginStart = 0
+                                carrier.layoutParams = mlp
+                            }
+                        }
+                    }
+                } else {
+                    (carrier.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                        if (mlp.marginStart != origMargin) {
+                            mlp.marginStart = origMargin
+                            carrier.layoutParams = mlp
+                        }
+                    }
+                }
             }
         }
     }
@@ -988,6 +1033,7 @@ object SystemUiIosBarHook {
         return when (IosStatusRules.resolveLeadingAccessory(IosStatusStateMonitor.getCurrentNetworkState())) {
             LeadingAccessory.FOCUS -> IosStatusAccessorySpan.Kind.FOCUS
             LeadingAccessory.SILENT -> IosStatusAccessorySpan.Kind.SILENT
+            LeadingAccessory.VIBRATE -> IosStatusAccessorySpan.Kind.VIBRATE
             LeadingAccessory.NONE -> null
         }
     }
@@ -1127,6 +1173,31 @@ object SystemUiIosBarHook {
             stockClockPadding.getOrPut(clock) { clock.paddingStart to clock.paddingEnd }
         }
 
+    private fun captureUnlockedInsets(bar: ViewGroup, sbContents: View, stockPad: Pair<Int, Int>): Boolean {
+        val clockId = bar.resources.getIdentifier("clock", "id", bar.context.packageName)
+        val clockStart = if (clockId != 0) {
+            bar.findViewById<TextView>(clockId)?.let { rememberStockClockPadding(it).first } ?: 0
+        } else {
+            0
+        }
+        val nextStart = bar.paddingStart + stockPad.first + clockStart
+        val nextEnd = bar.paddingEnd + stockPad.second
+        val changed = nextStart != unlockedStartInsetPx || nextEnd != unlockedEndInsetPx
+        unlockedStartInsetPx = nextStart
+        unlockedEndInsetPx = nextEnd
+        return changed
+    }
+
+    private fun syncTrackedKeyguardBars(config: HookConfig) {
+        val snapshot = synchronized(trackedBars) {
+            trackedBars.removeAll { it.get() == null }
+            trackedBars.mapNotNull { it.get() }.filter { it.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW }
+        }
+        snapshot.forEach { kgBar ->
+            kgBar.post { applyBarLayout(kgBar, config) }
+        }
+    }
+
     private fun stockStartPaddingPx(clock: View): Int {
         var total = 0
         var p: Any? = clock
@@ -1197,8 +1268,7 @@ object SystemUiIosBarHook {
 
     /**
      * Positions the trailing network cluster and battery flush with the device's stock right padding.
-     * Avoids reading animated screen coordinates and only shifts outward when an expanding island
-     * encroaches on the trailing group.
+     * On the lockscreen bar, mirrors the unlocked bar's exact effective end inset so both match identically.
      */
     private fun layoutEndGroup(bar: ViewGroup, config: HookConfig) {
         if (!config.isEnabled()) return
@@ -1220,6 +1290,16 @@ object SystemUiIosBarHook {
         if (batteryW <= 0f) return
 
         val stockPad = rememberStockSbPadding(sbContents)
+        if (!isKeyguard) {
+            if (captureUnlockedInsets(bar, sbContents, stockPad)) {
+                syncTrackedKeyguardBars(config)
+            }
+        }
+        val effectiveStockPadEnd = if (isKeyguard && unlockedEndInsetPx >= 0) {
+            (unlockedEndInsetPx - bar.paddingEnd).coerceAtLeast(0)
+        } else {
+            stockPad.second
+        }
         val cluster = systemIcons.findViewWithTag<IosNetworkClusterView>(TAG_CLUSTER)
         val isTopBar = cluster == null || (synchronized(clusterIsTopBar) { clusterIsTopBar[cluster] } ?: true)
         val islandActive = isTopBar && currentIslandWidthPx > 0f
@@ -1227,7 +1307,7 @@ object SystemUiIosBarHook {
         val isPortrait = dm.heightPixels >= dm.widthPixels
         val ears = earsPx(sbContents, withIsland = islandActive)
         val barRight = (bar.width - bar.paddingEnd).toFloat()
-        val stockRight = barRight - stockPad.second.coerceAtLeast(0)
+        val stockRight = barRight - effectiveStockPadEnd.coerceAtLeast(0)
         val maxExtraShift = if (!isKeyguard && islandActive) (ears[3] - barRight).coerceAtLeast(0f) else 0f
 
         val clusterBudgetPx = if (islandActive) {
@@ -1260,7 +1340,7 @@ object SystemUiIosBarHook {
             drawnClusterWidthPx = drawnClusterW,
             fullClusterWidthPx = fullClusterW,
             maxExtraRightShiftPx = maxExtraShift,
-            stockPaddingEndPx = stockPad.second
+            stockPaddingEndPx = effectiveStockPadEnd
         )
 
         if (sbContents.paddingEnd != placement.paddingEndPx) {

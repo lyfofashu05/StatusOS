@@ -78,6 +78,20 @@ class PrefsStore(context: Context) {
         )
         set(value) = prefs.edit().putBoolean(IosBarConfig.KEY_SHOW_STATUS_ACCESSORIES, value).apply()
 
+    var isShowVolteVonr: Boolean
+        get() = prefs.getBoolean(
+            IosBarConfig.KEY_SHOW_VOLTE_VONR,
+            IosBarConfig.DEFAULT_SHOW_VOLTE_VONR
+        )
+        set(value) = prefs.edit().putBoolean(IosBarConfig.KEY_SHOW_VOLTE_VONR, value).apply()
+
+    var isShowNetworkSpeed: Boolean
+        get() = prefs.getBoolean(
+            IosBarConfig.KEY_SHOW_NETWORK_SPEED,
+            IosBarConfig.DEFAULT_SHOW_NETWORK_SPEED
+        )
+        set(value) = prefs.edit().putBoolean(IosBarConfig.KEY_SHOW_NETWORK_SPEED, value).apply()
+
     var scalePercent: Int
         get() = prefs.getInt(IosBarConfig.KEY_SCALE_PERCENT, IosBarConfig.DEFAULT_SCALE_PERCENT)
             .coerceIn(IosBarConfig.MIN_SCALE_PERCENT, IosBarConfig.MAX_SCALE_PERCENT)

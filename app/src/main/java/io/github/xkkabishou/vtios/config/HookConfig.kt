@@ -101,6 +101,18 @@ class HookConfig {
             IosBarConfig.DEFAULT_SHOW_STATUS_ACCESSORIES
         ) ?: IosBarConfig.DEFAULT_SHOW_STATUS_ACCESSORIES
 
+    fun isShowVolteVonr(): Boolean =
+        refreshIfNeeded()?.getBoolean(
+            IosBarConfig.KEY_SHOW_VOLTE_VONR,
+            IosBarConfig.DEFAULT_SHOW_VOLTE_VONR
+        ) ?: IosBarConfig.DEFAULT_SHOW_VOLTE_VONR
+
+    fun isShowNetworkSpeed(): Boolean =
+        refreshIfNeeded()?.getBoolean(
+            IosBarConfig.KEY_SHOW_NETWORK_SPEED,
+            IosBarConfig.DEFAULT_SHOW_NETWORK_SPEED
+        ) ?: IosBarConfig.DEFAULT_SHOW_NETWORK_SPEED
+
     fun getScaleFactor(): Float {
         val pct = refreshIfNeeded()?.getInt(
             IosBarConfig.KEY_SCALE_PERCENT,
