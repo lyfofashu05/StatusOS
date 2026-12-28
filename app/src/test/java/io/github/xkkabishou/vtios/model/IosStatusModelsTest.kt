@@ -135,7 +135,7 @@ class IosStatusModelsTest {
     @Test
     fun resolveBatteryVisualTone_followsIosPriorityOrder() {
         assertEquals(
-            BatteryTone.CHARGING_GREEN,
+            BatteryTone.NORMAL,
             IosStatusRules.resolveBatteryVisualTone(
                 BatteryDisplayState(level = 15, pluggedIn = true, charging = true, charged = false, powerSave = true)
             )
@@ -329,18 +329,18 @@ class IosStatusModelsTest {
     }
 
     @Test
-    fun resolveLeadingAccessory_prioritizesFocusOverSilentAndVibrate() {
+    fun resolveLeadingAccessory_keepsSilentAndVibrateSystemDefaultAndShowsFocus() {
         assertEquals(LeadingAccessory.NONE, IosStatusRules.resolveLeadingAccessory(NetworkDisplayState()))
         assertEquals(
-            LeadingAccessory.VIBRATE,
+            LeadingAccessory.NONE,
             IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(vibrateOn = true))
         )
         assertEquals(
-            LeadingAccessory.SILENT,
+            LeadingAccessory.NONE,
             IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(silentOn = true))
         )
         assertEquals(
-            LeadingAccessory.SILENT,
+            LeadingAccessory.NONE,
             IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(silentOn = true, vibrateOn = true))
         )
         assertEquals(

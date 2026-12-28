@@ -81,7 +81,18 @@ object IosControlCenterRenderer {
         return ceil(w).toInt()
     }
 
-    fun draw(canvas: Canvas, viewWidth: Int, viewHeight: Int, res: Resources, state: BatteryDisplayState, rotationLocked: Boolean) {
+    fun draw(
+        canvas: Canvas,
+        viewWidth: Int,
+        viewHeight: Int,
+        res: Resources,
+        state: BatteryDisplayState,
+        rotationLocked: Boolean,
+        typeface: Typeface? = null
+    ) {
+        if (typeface != null && textPaint.typeface !== typeface) {
+            textPaint.typeface = typeface
+        }
         val p = pt(res)
         val cy = viewHeight * 0.5f
         val level = state.level.coerceIn(0, 100)

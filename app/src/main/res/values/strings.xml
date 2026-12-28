@@ -20,8 +20,8 @@
     <string name="settings_dual">Stacked dual-SIM signal</string>
     <string name="settings_capsule">Capsule battery with percentage</string>
     <string name="settings_keyguard">Sync lock screen status bar</string>
-    <string name="settings_other">Hide other system icons</string>
-    <string name="settings_accessories">Silent, vibrate &amp; Focus icons</string>
+    <string name="settings_other">Hide all other system icons</string>
+    <string name="settings_accessories">Focus mode icon</string>
     <string name="settings_volte_vonr">VoLTE &amp; VoNR badges</string>
     <string name="settings_network_speed">Network speed indicator</string>
     <string name="settings_scale">Icon scale</string>

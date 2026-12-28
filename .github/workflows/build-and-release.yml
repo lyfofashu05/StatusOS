@@ -164,12 +164,13 @@ jobs:
           ## VTIOS ${VERSION_NAME}
 
           ### Changes
-          - **Vibrate icon**: Separate bold vibrate glyph when ringer mode is set to Vibrate (priority: Focus > Silent > Vibrate).
-          - **4G+, 4G++, 5G+, 5G++ badges**: Carrier aggregation & NR Advanced detection using \`TelephonyDisplayInfo\` and \`ServiceState\` (\`isUsingCarrierAggregation\` / \`cellBandwidths\`), rendered with crisp superscript \`+\` / \`++\`.
-          - **VoLTE & VoNR badges**: Stacked compact \`Vo/LTE\` and \`Vo/NR\` indicators driven by IMS registration technology (toggleable in settings).
-          - **Real-time network speed indicator**: Compact 2-line \`TrafficStats\` speed meter (paused when screen is off, toggleable in settings).
-          - **Lockscreen padding parity**: Mirrors the exact unlocked status bar start & end insets onto the lockscreen status bar so both match identically.
-          - **Full English localization & stock-adapted padding**: Retained from \`2.3.2-beta.1\`.
+          - **Stock vibrate & silent icons**: Removed custom inline vibrate/silent icons beside the clock so the system uses stock icons natively.
+          - **Keep all non-replaced system icons**: Bluetooth, headset, hotspot, auto-rotate, vibrate, silent, alarm, and other stock icons stay visible by default (only stock icons directly replaced by VTIOS are hidden).
+          - **Exact VoLTE / VoNR alignment**: Left-aligned \`Vo\` directly above \`LTE\` / \`NR\` on the exact same vertical edge (\`V\` aligned with \`L\` / \`N\`).
+          - **Centered network speed indicator**: Unit (\`B/s\`, \`KB/s\`, \`MB/s\`) centered directly under the number, with its toggle under Status Bar Details.
+          - **iOS-matched variable typography**: Bundled OFL-licensed \`InterVariable.ttf\` (with exact iOS weights 500–800 & tabular numerals) plus automatic override support for a user-supplied \`sfpro.ttf\` at \`/data/local/tmp/sfpro.ttf\` or \`/sdcard/Android/data/io.github.xkkabishou.vtios/files/sfpro.ttf\`.
+          - **Uniform component sizing**: Balanced \`Vo/LTE\`, \`Vo/NR\`, speed, \`4G/5G\`, signal bars, and battery body to match the same ~11.3 dp optical height.
+          - **Monochrome charging battery**: Removed the green fill when charging; uses monochrome black/white fill with the knocked-out lightning bolt.
 
           ### Assets
           EOF

@@ -36,6 +36,7 @@ import io.github.xkkabishou.vtios.xposed.ui.IosControlCenterHeaderView
 import io.github.xkkabishou.vtios.xposed.ui.IosControlCenterRenderer
 import io.github.xkkabishou.vtios.xposed.ui.IosNetworkClusterView
 import io.github.xkkabishou.vtios.xposed.ui.IosStatusAccessorySpan
+import io.github.xkkabishou.vtios.xposed.ui.StatusBarFont
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
@@ -66,8 +67,18 @@ object SystemUiIosBarHook {
     private const val CLS_VIVO_VER_BATTERY = "com.vivo.systemui.battery.VivoVerBatteryIconView"
     private const val CLS_VIVO_CIR_BATTERY = "com.vivo.systemui.battery.VivoCirBatteryIconView"
 
+    private val STOCK_KEEP_SLOTS = setOf(
+        "bluetooth", "bt", "headset", "hotspot", "rotate", "auto_rotate",
+        "volume", "mute", "vibrate", "alarm_clock", "location", "gps",
+        "cast", "nfc", "vpn", "tty", "zen", "managed_profile", "work_profile"
+    )
+    private val STOCK_NETWORK_SLOTS = setOf(
+        "wifi", "mobile", "mobile_combo", "data_connection", "signal", "no_sim"
+    )
+
     private val batteryToCluster = WeakHashMap<View, WeakReference<IosNetworkClusterView>>()
     private val containerToCluster = WeakHashMap<View, WeakReference<IosNetworkClusterView>>()
+    private val hiddenStockIcons = WeakHashMap<View, Boolean>()
     private val clusterIsTopBar = WeakHashMap<IosNetworkClusterView, Boolean>()
     private val trackedClusters = mutableListOf<WeakReference<IosNetworkClusterView>>()
     private val trackedBars = mutableListOf<WeakReference<ViewGroup>>()
@@ -327,7 +338,8 @@ object SystemUiIosBarHook {
                         if (isPortraitSplitQsBattery(view)) {
                             IosControlCenterRenderer.draw(
                                 canvas, view.width, view.height, view.resources, state,
-                                IosStatusStateMonitor.isRotationLocked()
+                                IosStatusStateMonitor.isRotationLocked(),
+                                StatusBarFont.get(view.context, 600)
                             )
                             param.result = null
                             return
@@ -344,7 +356,8 @@ object SystemUiIosBarHook {
                             state = state,
                             darkIntensity = darkIntensity,
                             iconTint = iconTint,
-                            wideColorWindow = wideColorWindow
+                            wideColorWindow = wideColorWindow,
+                            typeface = StatusBarFont.get(view.context, 800)
                         )
                         param.result = null
                     }
@@ -367,8 +380,81 @@ object SystemUiIosBarHook {
         return isTop || (isKeyguard && config.isSyncKeyguard()) || isPortraitSplit
     }
 
+    /**
+     * Returns true ONLY for stock status icon slots replaced by VTIOS custom components.
+     * All other stock icons (Bluetooth, headset, hotspot, auto-rotate, vibrate, silent,
+     * alarm, location, cast, NFC, etc.) remain visible with stock behavior.
+     */
+    private fun shouldHideStockSlot(child: View, config: HookConfig): Boolean {
+        val slot = (
+            runCatching { XposedHelpers.getObjectField(child, "mSlot") as? String }.getOrNull()
+                ?: runCatching { XposedHelpers.callMethod(child, "getSlot") as? String }.getOrNull()
+                ?: ""
+            ).lowercase()
+        val clsName = child.javaClass.name.lowercase()
+        val key = "$slot|$clsName"
+
+        // Never hide stock vibrate/silent, bluetooth, headset, hotspot, rotate, alarm, or DND.
+        if (slot in STOCK_KEEP_SLOTS) return false
+
+        // Always hide stock network icons replaced by IosNetworkClusterView.
+        if (slot in STOCK_NETWORK_SLOTS ||
+            clsName.contains("statusbarmobileview") ||
+            clsName.contains("statusbarwifiview")
+        ) {
+            return true
+        }
+        // Hide stock VoLTE/VoNR/HD only when our custom VoLTE/VoNR badge is enabled.
+        if (config.isShowVolteVonr() && (
+                slot.contains("volte") || slot.contains("vonr") || slot.contains("vowifi") ||
+                    slot.contains("hd_call") || slot == "hd" || slot.contains("ims_reg") ||
+                    key.contains("volte") || key.contains("vonr")
+                )
+        ) {
+            return true
+        }
+        // Hide stock network speed only when our custom speed indicator is enabled.
+        if (config.isShowNetworkSpeed() && (
+                slot.contains("speed") || slot.contains("traffic") ||
+                    clsName.contains("netspeed") || clsName.contains("networkspeed")
+                )
+        ) {
+            return true
+        }
+        // Hide stock airplane only because IosNetworkClusterView draws the iOS airplane glyph.
+        if (slot == "airplane") return true
+        return false
+    }
+
+    private fun hideIconChild(child: View, stateTagId: Int) {
+        if (stateTagId != 0) {
+            val state = child.getTag(stateTagId)
+            if (state != null) {
+                runCatching {
+                    XposedHelpers.setIntField(state, "visibleState", 2)
+                    XposedHelpers.setIntField(state, "islandAnimationStatus", 0)
+                    XposedHelpers.callMethod(state, "setAlpha", 0f, null)
+                }
+            }
+        }
+        child.animate().cancel()
+        child.alpha = 0f
+    }
+
+    private fun restoreIconChild(child: View, stateTagId: Int) {
+        if (stateTagId != 0) {
+            val state = child.getTag(stateTagId)
+            if (state != null) {
+                runCatching {
+                    XposedHelpers.setIntField(state, "visibleState", 0)
+                    XposedHelpers.callMethod(state, "setAlpha", 1f, null)
+                }
+            }
+        }
+        child.alpha = 1f
+    }
+
     private fun hookStatusIconContainer(classLoader: ClassLoader, config: HookConfig) {
-        // 从系统的图标显示策略控制可见性，避免布局预留空位或原子岛动画重新显示图标。
         runCatching {
             val blockableCls = XposedHelpers.findClass(CLS_BLOCKABLE_LINEAR_LAYOUT, classLoader)
             XposedBridge.hookAllMethods(blockableCls, "shouldShowByPolicy", object : XC_MethodHook() {
@@ -389,27 +475,36 @@ object SystemUiIosBarHook {
                     val container = param.thisObject as? ViewGroup ?: return
                     if (!isTargetStatusIconContainer(container, config)) return
 
-                    if (config.isEnabled() && config.isHideNonAppleIcons()) {
-                        container.alpha = 0f
-                        val res = container.resources
-                        val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
+                    val res = container.resources
+                    val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
+
+                    if (!config.isEnabled()) {
+                        container.alpha = 1f
                         for (i in 0 until container.childCount) {
                             val child = container.getChildAt(i)
-                            if (stateTagId != 0) {
-                                val state = child.getTag(stateTagId)
-                                if (state != null) {
-                                    runCatching {
-                                        XposedHelpers.setIntField(state, "visibleState", 2)
-                                        XposedHelpers.setIntField(state, "islandAnimationStatus", 0)
-                                        XposedHelpers.callMethod(state, "setAlpha", 0f, null)
-                                    }
-                                }
+                            if (hiddenStockIcons.remove(child) != null) {
+                                restoreIconChild(child, stateTagId)
                             }
-                            child.animate().cancel()
-                            child.alpha = 0f
+                        }
+                    } else if (config.isHideNonAppleIcons()) {
+                        container.alpha = 0f
+                        for (i in 0 until container.childCount) {
+                            val child = container.getChildAt(i)
+                            hiddenStockIcons[child] = true
+                            hideIconChild(child, stateTagId)
                         }
                     } else {
+                        // Stock behavior for all non-replaced icons (BT, headset, hotspot, rotate, vibrate, silent, etc.).
                         container.alpha = 1f
+                        for (i in 0 until container.childCount) {
+                            val child = container.getChildAt(i)
+                            if (shouldHideStockSlot(child, config)) {
+                                hiddenStockIcons[child] = true
+                                hideIconChild(child, stateTagId)
+                            } else if (hiddenStockIcons.remove(child) != null) {
+                                restoreIconChild(child, stateTagId)
+                            }
+                        }
                     }
 
                     val cluster = synchronized(containerToCluster) { containerToCluster[container]?.get() } ?: return
@@ -430,6 +525,8 @@ object SystemUiIosBarHook {
                     if (!isTargetStatusIconContainer(container, config)) return
                     if (config.isEnabled() && config.isHideNonAppleIcons()) {
                         container.alpha = 0f
+                    } else {
+                        container.alpha = 1f
                     }
                 }
             })
@@ -925,7 +1022,7 @@ object SystemUiIosBarHook {
                     }
                 }
                 if (enabled && config.isIosClockLayout()) {
-                    carrier.typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+                    carrier.typeface = StatusBarFont.get(ctx, 600)
                     carrier.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f * config.getScaleFactor())
                     carrier.gravity = Gravity.CENTER_VERTICAL or Gravity.START
                     if (unlockedStartInsetPx >= 0) {
@@ -955,8 +1052,8 @@ object SystemUiIosBarHook {
         val pkg = ctx.packageName
         val stockPad = rememberStockClockPadding(clock)
 
-        // Keep the system typeface with weight 650 and tabular numerals.
-        clock.typeface = Typeface.create(Typeface.DEFAULT, 650, false)
+        // Use StatusBarFont (user sfpro.ttf or bundled Inter variable font) with iOS weight 650.
+        clock.typeface = StatusBarFont.get(ctx, 650)
         clock.fontFeatureSettings = "tnum"
         clock.letterSpacing = -0.01f
         clock.includeFontPadding = false
@@ -1032,9 +1129,7 @@ object SystemUiIosBarHook {
         if (!config.isShowStatusAccessories()) return null
         return when (IosStatusRules.resolveLeadingAccessory(IosStatusStateMonitor.getCurrentNetworkState())) {
             LeadingAccessory.FOCUS -> IosStatusAccessorySpan.Kind.FOCUS
-            LeadingAccessory.SILENT -> IosStatusAccessorySpan.Kind.SILENT
-            LeadingAccessory.VIBRATE -> IosStatusAccessorySpan.Kind.VIBRATE
-            LeadingAccessory.NONE -> null
+            else -> null
         }
     }
 

@@ -37,12 +37,12 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
     }
 
     private val carrierPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+        typeface = StatusBarFont.get(context, 500)
         color = Color.WHITE
     }
 
     private val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        typeface = StatusBarFont.get(context, 600)
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
     }

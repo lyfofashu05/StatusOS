@@ -427,11 +427,9 @@ object IosStatusRules {
     fun isSimEffectivelyInService(sim: SimSignalState): Boolean =
         sim.inService && !isEmergencyOrNoServiceLabel(sim.carrierName)
 
-    /** Only one leading accessory fits beside the clock: Focus > Silent > Vibrate. */
+    /** Focus moon indicator only; silent and vibrate use the stock system status bar icons. */
     fun resolveLeadingAccessory(state: NetworkDisplayState): LeadingAccessory = when {
         state.focusOn -> LeadingAccessory.FOCUS
-        state.silentOn -> LeadingAccessory.SILENT
-        state.vibrateOn -> LeadingAccessory.VIBRATE
         else -> LeadingAccessory.NONE
     }
 
@@ -466,9 +464,12 @@ object IosStatusRules {
         return VoiceServiceType.NONE
     }
 
-    /** Choose battery capsule fill color from charging/power-save/low-battery priority. */
+    /**
+     * Choose battery capsule fill color.
+     * Charging uses monochrome NORMAL fill with the lightning bolt (no green fill).
+     */
     fun resolveBatteryVisualTone(state: BatteryDisplayState): BatteryTone = when {
-        state.pluggedIn -> BatteryTone.CHARGING_GREEN
+        state.pluggedIn -> BatteryTone.NORMAL
         state.powerSave -> BatteryTone.POWER_SAVE_YELLOW
         state.level <= 20 -> BatteryTone.LOW_RED
         else -> BatteryTone.NORMAL

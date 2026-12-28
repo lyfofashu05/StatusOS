@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.text.TextPaint
 import android.view.View
 import io.github.xkkabishou.vtios.model.IosStatusRules
@@ -34,32 +33,35 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     }
 
     private val ratPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, 700, false)
+        typeface = StatusBarFont.get(context, 700)
+        fontFeatureSettings = "tnum"
     }
 
     private val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, 700, false)
+        typeface = StatusBarFont.get(context, 700)
+        fontFeatureSettings = "tnum"
+        textAlign = Paint.Align.LEFT
+    }
+
+    private val speedValuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = StatusBarFont.get(context, 700)
         fontFeatureSettings = "tnum"
         textAlign = Paint.Align.CENTER
     }
 
-    private val speedValuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, 700, false)
-        fontFeatureSettings = "tnum"
-        textAlign = Paint.Align.RIGHT
-    }
-
     private val speedUnitPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        typeface = StatusBarFont.get(context, 600)
         fontFeatureSettings = "tnum"
-        textAlign = Paint.Align.RIGHT
+        textAlign = Paint.Align.CENTER
     }
 
     private val barRect = RectF()
     private val ratBounds = Rect()
     private val ratSuffixBounds = Rect()
-    private val badgeBounds = Rect()
-    private val speedBounds = Rect()
+    private val badgeTopBounds = Rect()
+    private val badgeBottomBounds = Rect()
+    private val speedTopBounds = Rect()
+    private val speedBottomBounds = Rect()
     private val airplaneGlyph = IosAirplaneGlyph()
     private val wifiGlyph = IosWifiGlyph()
 
@@ -125,23 +127,27 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         return IosStatusRules.formatNetworkSpeed(networkState.networkSpeedBytesPerSec)
     }
 
-    private fun voiceBadgeWidthPx(u: Float, voice: io.github.xkkabishou.vtios.model.VoiceServiceType): Float =
-        when (voice) {
-            io.github.xkkabishou.vtios.model.VoiceServiceType.VOLTE -> 14.5f * u
-            io.github.xkkabishou.vtios.model.VoiceServiceType.VONR -> 12.0f * u
-            io.github.xkkabishou.vtios.model.VoiceServiceType.NONE -> 0f
-        }
+    private fun voiceBadgeWidthPx(u: Float, voice: io.github.xkkabishou.vtios.model.VoiceServiceType): Float {
+        if (voice == io.github.xkkabishou.vtios.model.VoiceServiceType.NONE) return 0f
+        val bottomLabel = if (voice == io.github.xkkabishou.vtios.model.VoiceServiceType.VONR) "NR" else "LTE"
+        badgePaint.textSize = VOICE_TOP_DP * u
+        badgePaint.getTextBounds("Vo", 0, 2, badgeTopBounds)
+        badgePaint.textSize = VOICE_BOTTOM_DP * u
+        badgePaint.getTextBounds(bottomLabel, 0, bottomLabel.length, badgeBottomBounds)
+        return maxOf(badgeTopBounds.width(), badgeBottomBounds.width()).toFloat()
+    }
 
     private fun speedWidthPx(u: Float, pair: Pair<String, String>?): Float {
         if (pair == null) return 0f
         speedValuePaint.textSize = SPEED_VALUE_DP * u
         speedUnitPaint.textSize = SPEED_UNIT_DP * u
-        val w = maxOf(
+        speedValuePaint.getTextBounds(pair.first, 0, pair.first.length, speedTopBounds)
+        speedUnitPaint.getTextBounds(pair.second, 0, pair.second.length, speedBottomBounds)
+        return maxOf(
             speedValuePaint.measureText(pair.first),
             speedUnitPaint.measureText(pair.second),
-            21.5f * u
+            21.0f * u
         )
-        return w
     }
 
     /**
@@ -385,11 +391,15 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
             val gap = if (usedWidth > 0f) GAP_EXTRA_DP * u else 0f
             if (usedWidth + gap + speedW <= contentBudget + 1f) {
                 cursorRight -= gap
-                drawNetworkSpeed(canvas, cursorRight, centerY, u, speedPair)
+                drawNetworkSpeed(canvas, cursorRight, speedW, centerY, u, speedPair)
             }
         }
     }
 
+    /**
+     * Draw Vo/LTE or Vo/NR strictly left-aligned on the exact same vertical ink edge
+     * so V aligns straight above L (or N, etc.), vertically centered to match signal bars.
+     */
     private fun drawVoiceBadge(
         canvas: Canvas,
         left: Float,
@@ -398,38 +408,60 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         u: Float,
         voice: io.github.xkkabishou.vtios.model.VoiceServiceType
     ) {
-        val cx = left + badgeWidth * 0.5f
         val topLabel = "Vo"
         val bottomLabel = if (voice == io.github.xkkabishou.vtios.model.VoiceServiceType.VONR) "NR" else "LTE"
         badgePaint.color = fgColor
-        badgePaint.textSize = VOICE_TOP_DP * u
-        badgePaint.getTextBounds(topLabel, 0, topLabel.length, badgeBounds)
-        val topBaseline = centerY - 1.0f * u
-        canvas.drawText(topLabel, cx, topBaseline, badgePaint)
 
+        badgePaint.textSize = VOICE_TOP_DP * u
+        badgePaint.getTextBounds(topLabel, 0, topLabel.length, badgeTopBounds)
         badgePaint.textSize = VOICE_BOTTOM_DP * u
-        badgePaint.getTextBounds(bottomLabel, 0, bottomLabel.length, badgeBounds)
-        val bottomBaseline = centerY + badgeBounds.height() + 0.1f * u
-        canvas.drawText(bottomLabel, cx, bottomBaseline, badgePaint)
+        badgePaint.getTextBounds(bottomLabel, 0, bottomLabel.length, badgeBottomBounds)
+
+        val topH = badgeTopBounds.height().toFloat()
+        val bottomH = badgeBottomBounds.height().toFloat()
+        val gap = STACK_GAP_DP * u
+        val blockTop = centerY - (topH + gap + bottomH) * 0.5f
+
+        val topBaseline = blockTop - badgeTopBounds.top
+        val bottomBaseline = blockTop + topH + gap - badgeBottomBounds.top
+
+        badgePaint.textSize = VOICE_TOP_DP * u
+        canvas.drawText(topLabel, left - badgeTopBounds.left, topBaseline, badgePaint)
+        badgePaint.textSize = VOICE_BOTTOM_DP * u
+        canvas.drawText(bottomLabel, left - badgeBottomBounds.left, bottomBaseline, badgePaint)
     }
 
+    /**
+     * Draw compact 2-line network speed with unit centered directly beneath the value,
+     * optically matched to the height of the signal bars and VoLTE/VoNR badge.
+     */
     private fun drawNetworkSpeed(
         canvas: Canvas,
         right: Float,
+        speedWidth: Float,
         centerY: Float,
         u: Float,
         pair: Pair<String, String>
     ) {
+        val cx = right - speedWidth * 0.5f
         speedValuePaint.color = fgColor
         speedUnitPaint.color = fgColor
-        speedValuePaint.textSize = SPEED_VALUE_DP * u
-        val topBaseline = centerY - 0.8f * u
-        canvas.drawText(pair.first, right, topBaseline, speedValuePaint)
 
+        speedValuePaint.textSize = SPEED_VALUE_DP * u
+        speedValuePaint.getTextBounds(pair.first, 0, pair.first.length, speedTopBounds)
         speedUnitPaint.textSize = SPEED_UNIT_DP * u
-        speedUnitPaint.getTextBounds(pair.second, 0, pair.second.length, speedBounds)
-        val bottomBaseline = centerY + speedBounds.height() + 0.3f * u
-        canvas.drawText(pair.second, right, bottomBaseline, speedUnitPaint)
+        speedUnitPaint.getTextBounds(pair.second, 0, pair.second.length, speedBottomBounds)
+
+        val topH = speedTopBounds.height().toFloat()
+        val bottomH = speedBottomBounds.height().toFloat()
+        val gap = STACK_GAP_DP * u
+        val blockTop = centerY - (topH + gap + bottomH) * 0.5f
+
+        val topBaseline = blockTop - speedTopBounds.top
+        val bottomBaseline = blockTop + topH + gap - speedBottomBounds.top
+
+        canvas.drawText(pair.first, cx, topBaseline, speedValuePaint)
+        canvas.drawText(pair.second, cx, bottomBaseline, speedUnitPaint)
     }
 
     private fun drawIosCellular(
@@ -487,20 +519,21 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     }
 
     private companion object {
-        const val RAT_TEXT_DP = 12.3f
-        const val RAT_SUFFIX_SCALE = 0.74f
-        const val RAT_DOUBLE_PLUS_SCALE = 0.62f
+        const val RAT_TEXT_DP = 13.4f
+        const val RAT_SUFFIX_SCALE = 0.72f
+        const val RAT_DOUBLE_PLUS_SCALE = 0.60f
         const val RAT_SUFFIX_GAP_DP = 0.65f
         const val RAT_PLUS_GAP_DP = 0.35f
         const val RAT_PLUS_RISE_DP = 1.6f
-        const val RAT_BASELINE_SHIFT_DP = 0.73f
+        const val RAT_BASELINE_SHIFT_DP = 0.55f
         const val RAT_MAIN_SCALE_X = 0.88f
-        const val RAT_MAIN_LETTER_SPACING = 0.05f
-        const val VOICE_TOP_DP = 6.2f
-        const val VOICE_BOTTOM_DP = 6.0f
-        const val SPEED_VALUE_DP = 7.4f
-        const val SPEED_UNIT_DP = 5.4f
-        const val GAP_EXTRA_DP = 5.0f
+        const val RAT_MAIN_LETTER_SPACING = 0.04f
+        const val VOICE_TOP_DP = 7.2f
+        const val VOICE_BOTTOM_DP = 7.0f
+        const val SPEED_VALUE_DP = 7.8f
+        const val SPEED_UNIT_DP = 6.2f
+        const val STACK_GAP_DP = 1.15f
+        const val GAP_EXTRA_DP = 5.5f
         const val GAP_ICON_DP = 6.57f
         const val GAP_SIGNAL_TO_RAT_DP = 5.87f
         const val GAP_RAT_TO_BATTERY_DP = 5.45f

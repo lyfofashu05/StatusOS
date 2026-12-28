@@ -60,7 +60,7 @@ object IosBarConfig {
     const val DEFAULT_DUAL_SIM_STACKED = true
     const val DEFAULT_IOS_BATTERY_CAPSULE = true
     const val DEFAULT_SYNC_KEYGUARD = true
-    const val DEFAULT_HIDE_NON_APPLE_ICONS = true
+    const val DEFAULT_HIDE_NON_APPLE_ICONS = false
     const val DEFAULT_SHOW_STATUS_ACCESSORIES = true
     const val DEFAULT_SHOW_VOLTE_VONR = true
     const val DEFAULT_SHOW_NETWORK_SPEED = true

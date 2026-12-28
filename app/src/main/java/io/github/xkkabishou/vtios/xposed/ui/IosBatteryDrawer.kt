@@ -104,9 +104,13 @@ object IosBatteryDrawer {
         state: BatteryDisplayState,
         darkIntensity: Float,
         iconTint: Int,
-        wideColorWindow: Boolean = true
+        wideColorWindow: Boolean = true,
+        typeface: Typeface? = null
     ) {
         if (viewWidth <= 0 || viewHeight <= 0) return
+        if (typeface != null && textPaint.typeface !== typeface) {
+            textPaint.typeface = typeface
+        }
 
         val unit = density * scale
         val bodyW = BASE_BODY_WIDTH_DP * unit
