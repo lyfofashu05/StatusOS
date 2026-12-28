@@ -1,10 +1,14 @@
 package io.github.lyfofashu05.statusos.xposed
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Handler
@@ -22,6 +26,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -52,6 +57,7 @@ object SystemUiIosBarHook {
     private const val TAG_CLUSTER = "origin_ios_cluster"
     private const val TAG_QS_HEADER = "origin_ios_qs_header"
     private const val TAG_STOCK_RINGER = "statusos_stock_ringer"
+    private const val START_ITEM_GAP_DP = 5.0f
 
     private const val CLS_PHONE_STATUS_BAR_VIEW = "com.android.systemui.statusbar.phone.PhoneStatusBarView"
     private const val CLS_KEYGUARD_STATUS_BAR_VIEW = "com.vivo.systemui.statusbar.phone.VivoKeyguardStatusBarView"
@@ -106,6 +112,8 @@ object SystemUiIosBarHook {
 
     private val clocksHiddenForIsland = WeakHashMap<TextView, Boolean>()
     private val stockRingerViews = WeakHashMap<ViewGroup, ImageView>()
+    private val lastStockRingerSlot = WeakHashMap<ViewGroup, String>()
+    private val stockRingerAnimators = WeakHashMap<ViewGroup, Animator>()
     private val trackedEndLayoutListeners = WeakHashMap<View, Boolean>()
     private val trackedQsIconContainers = WeakHashMap<View, Boolean>()
     private val stockSbPadding = WeakHashMap<View, Pair<Int, Int>>()
@@ -576,6 +584,7 @@ object SystemUiIosBarHook {
         val insertIdx = if (clock != null) (capsule.indexOfChild(clock) + 1).coerceAtMost(capsule.childCount) else 1
         val d = res.displayMetrics.density
         val sizePx = (15f * d).roundToInt()
+        val gapPx = (START_ITEM_GAP_DP * d).roundToInt()
         val iv = ImageView(bar.context).apply {
             tag = TAG_STOCK_RINGER
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -584,12 +593,52 @@ object SystemUiIosBarHook {
         }
         val lp = LinearLayout.LayoutParams(sizePx, sizePx).apply {
             gravity = Gravity.CENTER_VERTICAL
-            marginStart = (4f * d).roundToInt()
-            marginEnd = (2f * d).roundToInt()
+            marginStart = gapPx
+            marginEnd = 0
         }
         capsule.addView(iv, insertIdx, lp)
         synchronized(stockRingerViews) { stockRingerViews[bar] = iv }
         return iv
+    }
+
+    private fun applyUniformStartSideSpacing(bar: ViewGroup, gapPx: Int) {
+        val res = bar.resources
+        val pkg = bar.context.packageName
+        val clockId = res.getIdentifier("clock", "id", pkg)
+        val notifAreaId = res.getIdentifier("notification_icon_area", "id", pkg)
+        val notifIconsId = res.getIdentifier("notificationIcons", "id", pkg)
+        val clock = if (clockId != 0) bar.findViewById<TextView>(clockId) else null
+        if (clock != null) {
+            val stockPad = rememberStockClockPadding(clock)
+            if (clock.paddingStart != stockPad.first || clock.paddingEnd != 0) {
+                clock.setPaddingRelative(stockPad.first, clock.paddingTop, 0, clock.paddingBottom)
+            }
+            val clp = clock.layoutParams
+            if (clp != null && clp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                clp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                clock.layoutParams = clp
+            }
+            if (clp is ViewGroup.MarginLayoutParams && clp.marginEnd != 0) {
+                clp.marginEnd = 0
+                clock.layoutParams = clp
+            }
+        }
+        val notifArea = if (notifAreaId != 0) bar.findViewById<View>(notifAreaId) else null
+        if (notifArea != null) {
+            if (notifArea.paddingStart != 0) {
+                notifArea.setPaddingRelative(0, notifArea.paddingTop, notifArea.paddingEnd, notifArea.paddingBottom)
+            }
+            (notifArea.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                if (mlp.marginStart != gapPx) {
+                    mlp.marginStart = gapPx
+                    notifArea.layoutParams = mlp
+                }
+            }
+        }
+        val notifIcons = if (notifIconsId != 0) bar.findViewById<View>(notifIconsId) else null
+        if (notifIcons != null && notifIcons.paddingStart != 0) {
+            notifIcons.setPaddingRelative(0, notifIcons.paddingTop, notifIcons.paddingEnd, notifIcons.paddingBottom)
+        }
     }
 
     private fun isStockIconSlotVisible(child: View): Boolean {
@@ -613,11 +662,121 @@ object SystemUiIosBarHook {
         return runCatching { icon.loadDrawable(child.context)?.mutate() }.getOrNull()
     }
 
+    private fun animateStockRingerShow(bar: ViewGroup, iv: ImageView, slot: String, sizePx: Int, gapPx: Int) {
+        stockRingerAnimators.remove(bar)?.cancel()
+        val lp = iv.layoutParams as? LinearLayout.LayoutParams
+        val wasGone = iv.visibility != View.VISIBLE
+        if (lp != null && (lp.width != sizePx || lp.height != sizePx || lp.marginStart != gapPx || lp.marginEnd != 0)) {
+            lp.width = sizePx
+            lp.height = sizePx
+            lp.marginStart = gapPx
+            lp.marginEnd = 0
+            iv.layoutParams = lp
+        }
+        iv.animate().cancel()
+        iv.visibility = View.VISIBLE
+        iv.rotation = 0f
+        iv.translationX = 0f
+        if (wasGone) {
+            iv.alpha = 0f
+            iv.scaleX = 0.6f
+            iv.scaleY = 0.6f
+            iv.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } else {
+            iv.alpha = 1f
+            iv.scaleX = 1f
+            iv.scaleY = 1f
+        }
+        val d = bar.resources.displayMetrics.density
+        val anim = if (slot == "mute") {
+            // Silent bell swing matching stock OriginOS feedback.
+            ValueAnimator.ofFloat(0f, -12f, 10f, -6f, 3f, 0f).apply {
+                duration = 460L
+                addUpdateListener { va -> iv.rotation = (va.animatedValue as? Float) ?: 0f }
+            }
+        } else {
+            // Vibrate buzz shake matching stock OriginOS feedback.
+            val amp = 2.4f * d
+            ValueAnimator.ofFloat(0f, -amp, amp, -amp * 0.7f, amp * 0.7f, -amp * 0.35f, 0f).apply {
+                duration = 460L
+                addUpdateListener { va -> iv.translationX = (va.animatedValue as? Float) ?: 0f }
+            }
+        }
+        stockRingerAnimators[bar] = anim
+        anim.start()
+        (iv.parent as? View)?.requestLayout()
+    }
+
+    private fun animateStockRingerHide(bar: ViewGroup, iv: ImageView) {
+        stockRingerAnimators.remove(bar)?.cancel()
+        iv.animate().cancel()
+        if (iv.visibility != View.VISIBLE) {
+            iv.visibility = View.GONE
+            (iv.parent as? View)?.requestLayout()
+            return
+        }
+        val lp = iv.layoutParams as? LinearLayout.LayoutParams
+        val startW = (lp?.width ?: iv.width).coerceAtLeast(0)
+        val startMargin = (lp?.marginStart ?: 0).coerceAtLeast(0)
+        val animator = ValueAnimator.ofFloat(1f, 0f).apply {
+            duration = 200L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { va ->
+                val f = (va.animatedValue as? Float) ?: 0f
+                iv.alpha = f
+                iv.scaleX = 0.6f + 0.4f * f
+                iv.scaleY = 0.6f + 0.4f * f
+                if (lp != null) {
+                    lp.width = (startW * f).roundToInt()
+                    lp.marginStart = (startMargin * f).roundToInt()
+                    lp.marginEnd = 0
+                    iv.layoutParams = lp
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    iv.visibility = View.GONE
+                    iv.alpha = 1f
+                    iv.scaleX = 1f
+                    iv.scaleY = 1f
+                    iv.rotation = 0f
+                    iv.translationX = 0f
+                    if (lp != null) {
+                        val gapPx = (START_ITEM_GAP_DP * bar.resources.displayMetrics.density).roundToInt()
+                        lp.width = startW
+                        lp.marginStart = gapPx
+                        lp.marginEnd = 0
+                        iv.layoutParams = lp
+                    }
+                    (iv.parent as? View)?.requestLayout()
+                }
+            })
+        }
+        stockRingerAnimators[bar] = animator
+        animator.start()
+    }
+
     private fun syncStockRingerFromBar(bar: ViewGroup, config: HookConfig) {
         if (bar.javaClass.name != CLS_PHONE_STATUS_BAR_VIEW) return
         val iv = ensureStockRingerView(bar) ?: return
+        val d = bar.resources.displayMetrics.density
+        val gapPx = (START_ITEM_GAP_DP * d * config.getScaleFactor()).roundToInt()
+        applyUniformStartSideSpacing(bar, gapPx)
+
         if (!config.isEnabled() || !config.isShowStatusAccessories()) {
-            if (iv.visibility != View.GONE) iv.visibility = View.GONE
+            lastStockRingerSlot.remove(bar)
+            stockRingerAnimators.remove(bar)?.cancel()
+            iv.animate().cancel()
+            if (iv.visibility != View.GONE) {
+                iv.visibility = View.GONE
+                (iv.parent as? View)?.requestLayout()
+            }
             return
         }
         val res = bar.resources
@@ -634,31 +793,51 @@ object SystemUiIosBarHook {
                 "volume" -> if (isStockIconSlotVisible(child)) volumeView = child
             }
         }
+        val sourceSlot = when {
+            muteView != null -> "mute"
+            volumeView != null -> "volume"
+            else -> ""
+        }
         val source = muteView ?: volumeView
+        val prevSlot = lastStockRingerSlot[bar].orEmpty()
+
         if (source == null) {
-            if (iv.visibility != View.GONE) iv.visibility = View.GONE
+            if (prevSlot.isNotEmpty() || iv.visibility == View.VISIBLE) {
+                lastStockRingerSlot[bar] = ""
+                animateStockRingerHide(bar, iv)
+            }
             return
         }
         val drawable = resolveStockIconDrawable(source)
         if (drawable == null) {
-            if (iv.visibility != View.GONE) iv.visibility = View.GONE
+            if (prevSlot.isNotEmpty() || iv.visibility == View.VISIBLE) {
+                lastStockRingerSlot[bar] = ""
+                animateStockRingerHide(bar, iv)
+            }
             return
         }
         val clockId = res.getIdentifier("clock", "id", pkg)
         val clock = if (clockId != 0) bar.findViewById<TextView>(clockId) else null
         val fgColor = clock?.currentTextColor ?: Color.WHITE
-        val d = res.displayMetrics.density
         val sizePx = (15f * d * config.getScaleFactor()).roundToInt()
-        (iv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            if (lp.width != sizePx || lp.height != sizePx) {
-                lp.width = sizePx
-                lp.height = sizePx
-                iv.layoutParams = lp
-            }
-        }
+
         drawable.setTint(fgColor)
         iv.setImageDrawable(drawable)
-        if (iv.visibility != View.VISIBLE) iv.visibility = View.VISIBLE
+        if (sourceSlot != prevSlot || iv.visibility != View.VISIBLE) {
+            lastStockRingerSlot[bar] = sourceSlot
+            (drawable as? Animatable)?.start()
+            animateStockRingerShow(bar, iv, sourceSlot, sizePx, gapPx)
+        } else {
+            (iv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.width != sizePx || lp.height != sizePx || lp.marginStart != gapPx || lp.marginEnd != 0) {
+                    lp.width = sizePx
+                    lp.height = sizePx
+                    lp.marginStart = gapPx
+                    lp.marginEnd = 0
+                    iv.layoutParams = lp
+                }
+            }
+        }
     }
 
     private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
@@ -1372,17 +1551,16 @@ object SystemUiIosBarHook {
             }
         }
 
-        // Keep clock flush with the stock start padding instead of centering in a wide virtual ear.
+        // Keep clock paddingEnd=0 so Clock ↔ ringer ↔ notification_icon_area spacing is uniform.
+        val lp = clock.layoutParams
+        if (lp != null && lp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+            clock.layoutParams = lp
+        }
+        if (clock.paddingStart != stockPad.first || clock.paddingEnd != 0) {
+            clock.setPaddingRelative(stockPad.first, clock.paddingTop, 0, clock.paddingBottom)
+        }
         if (config.isHideNotificationIcons()) {
-            val lp = clock.layoutParams
-            if (lp != null && lp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
-                clock.layoutParams = lp
-            }
-            if (clock.paddingStart != stockPad.first || clock.paddingEnd != 0) {
-                clock.setPaddingRelative(stockPad.first, clock.paddingTop, 0, clock.paddingBottom)
-            }
-
             val exceptCapsuleId = res.getIdentifier("status_bar_start_side_except_capsule", "id", pkg)
             val exceptHeadsUpId = res.getIdentifier("status_bar_start_side_except_heads_up", "id", pkg)
             var p = clock.parent
@@ -1397,8 +1575,6 @@ object SystemUiIosBarHook {
                 if (p.id == exceptHeadsUpId) break
                 p = p.parent
             }
-        } else if (clock.paddingStart != stockPad.first || clock.paddingEnd != stockPad.second) {
-            clock.setPaddingRelative(stockPad.first, clock.paddingTop, stockPad.second, clock.paddingBottom)
         }
         applyIslandAvoidanceForClock(clock, config)
     }

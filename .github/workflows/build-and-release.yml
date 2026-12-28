@@ -164,9 +164,9 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Actual stock OriginOS silent & vibrate icons beside the clock**: Removed custom silent/vibrate drawing & animations. Reads the real stock \`StatusBarIconView\` (\`slot='mute'\` and \`slot='volume'\`) drawable & \`mIcon.visible\` state directly and displays it in an \`ImageView\` inserted right after \`app:id/clock\` inside \`app:id/status_bar_start_side_except_capsule\` (tinted to match the clock, \`View.GONE\` when in Ring mode).
-          - **Pure system font everywhere**: Removed bundled \`InterVariable.ttf\`, \`OFL-Inter.txt\`, and the \`Import sfpro.ttf\` UI/override completely. \`StatusBarFont\` now uses \`Typeface.DEFAULT\` (stock system font) across the entire status bar, clock, battery, control center, and app.
-          - **Retained \`2.4.1-beta.1\` fixes**: Hide \`4G\`/\`5G\`/\`3G\`/\`E\` when mobile data is off, hide Wi-Fi & speed when offline, minimum speed unit \`KB/s\`, and tightly repacked right-side stock icons with zero gap.
+          - **Uniform padding beside the clock**: Zeroed \`clock.paddingEnd\`, \`notification_icon_area.paddingStart\`, and \`notificationIcons.paddingStart\`, using one uniform \`5 dp\` gap across \`Clock ↔ ringer icon ↔ notification icons\` (and \`Clock ↔ notification icons\` in Ring mode).
+          - **Smooth Ring mode collapse (no empty gap)**: When switching back to Ring mode, the stock ringer \`ImageView\` smoothly shrinks its width, margin, scale, and alpha to zero before setting \`View.GONE\` and requesting layout so notification icons slide right next to the clock.
+          - **Stock ringer animation**: Starts the real drawable if \`Animatable\` (AVD/AnimationDrawable) and plays crisp bell-swing (silent / \`slot='mute'\`) and horizontal buzz-shake (vibrate / \`slot='volume'\`) feedback with spring scale-in.
 
           ### Assets
           EOF
