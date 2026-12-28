@@ -164,6 +164,7 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
+          - **Fixed missing Wi-Fi icon**: Seeded Wi-Fi state immediately from \`ConnectivityManager.activeNetwork\`, added \`WifiManager.NETWORK_STATE_CHANGED_ACTION\` + \`RSSI_CHANGED_ACTION\` fallback, and relaxed Wi-Fi request filtering so connected Wi-Fi (including captive portals, no-internet Wi-Fi, VPN-over-Wi-Fi, and Vivo dual-channel acceleration) always shows the iOS Wi-Fi glyph.
           - **Hide Vivo stock grey network bar**: Expanded slot, class name, and resource ID matching for Vivo OriginOS mobile/signal/Wi-Fi views inside both \`StatusIconContainer\` and \`system_icons\`, re-enforced on \`onLayout\`, while continuing to protect \`silent\`, \`vibrate\`, \`hotspot\`, \`bluetooth\`, \`headset\`, \`rotate\`, \`alarm\`, and \`dnd\`.
           - **Uniform gap between speed, VoLTE/VoNR, signal, and 4G/5G**: Removed the forced \`21 dp\` minimum box width on network speed so tight ink spacing matches across every item in the cluster (~5.0 dp).
           - **Matching font proportions for VoLTE & 4G/5G**: Removed horizontal condensation (\`textScaleX = 0.88\`) and extra letter-spacing on RAT labels and unified all network cluster text paints to \`StatusBarFont\` weight 700 with tabular numerals.

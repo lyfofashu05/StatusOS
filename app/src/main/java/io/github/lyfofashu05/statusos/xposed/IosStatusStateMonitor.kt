@@ -119,6 +119,9 @@ object IosStatusStateMonitor {
     private val vpnNetworks = ConcurrentHashMap.newKeySet<Network>()
 
     @Volatile
+    private var wifiFallbackRssi: Int? = null
+
+    @Volatile
     private var lastBroadcastTileKey: String = ""
 
     @Volatile
@@ -320,27 +323,79 @@ object IosStatusStateMonitor {
     }
 
     @SuppressLint("MissingPermission")
+    private fun refreshActiveWifi(context: Context, dispatch: Boolean = false) {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        var foundRssi: Int? = null
+        var activeIsWifi = false
+        if (cm != null) {
+            val active = cm.activeNetwork
+            val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
+            if (activeCaps != null) {
+                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    activeIsWifi = true
+                    foundRssi = resolveWifiRssi(context, activeCaps)
+                }
+                val cellularOnly = IosStatusRules.isCellularOnlyDefaultNetwork(
+                    hasCellularTransport = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                    hasWifiTransport = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                )
+                defaultNetworkIsCellularOnly = cellularOnly
+            }
+        }
+        if (foundRssi == null) {
+            val info = runCatching {
+                @Suppress("DEPRECATION")
+                context.getSystemService(WifiManager::class.java)?.connectionInfo
+            }.getOrNull()
+            val connected = info != null &&
+                info.supplicantState == android.net.wifi.SupplicantState.COMPLETED &&
+                (info.networkId != -1 || IosStatusRules.isValidWifiRssi(info.rssi))
+            if (connected && info != null) {
+                foundRssi = if (IosStatusRules.isValidWifiRssi(info.rssi)) info.rssi else DEFAULT_VALID_WIFI_RSSI
+                activeIsWifi = true
+            }
+        }
+        val changed = wifiFallbackRssi != foundRssi
+        wifiFallbackRssi = foundRssi
+        if (activeIsWifi) {
+            defaultNetworkIsCellularOnly = false
+        }
+        if (dispatch && changed) {
+            recomputeAndDispatch()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun registerConnectivity(context: Context) {
         runCatching {
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
-            // 直接遍历全部网络会带入缺少 NOT_VPN 的虚拟网络，后续回调也无法收到它们的 onLost。注册回调时系统会主动发出匹配网络的初始状态。
+            refreshActiveWifi(context, dispatch = false)
+            // Relaxed request matches all non-VPN Wi-Fi networks (including captive portals,
+            // local routers, and Vivo dual-channel acceleration) so the Wi-Fi glyph never drops out.
             val wifiRequest = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .build()
             cm.registerNetworkCallback(wifiRequest, object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    val caps = cm.getNetworkCapabilities(network) ?: return
-                    if (isEligibleWifiCapabilities(caps)) {
+                    val caps = cm.getNetworkCapabilities(network)
+                    if (caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                         wifiNetworks[network] = resolveWifiRssi(context, caps)
-                        recomputeAndDispatch()
+                        defaultNetworkIsCellularOnly = false
+                    } else if (caps == null) {
+                        wifiNetworks[network] = DEFAULT_VALID_WIFI_RSSI
                     }
+                    recomputeAndDispatch()
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    if (isEligibleWifiCapabilities(networkCapabilities)) {
+                    if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                        !networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    ) {
                         wifiNetworks[network] = resolveWifiRssi(context, networkCapabilities)
+                        if (isEligibleWifiCapabilities(networkCapabilities)) {
+                            defaultNetworkIsCellularOnly = false
+                        }
                     } else {
                         wifiNetworks.remove(network)
                     }
@@ -349,6 +404,7 @@ object IosStatusStateMonitor {
 
                 override fun onLost(network: Network) {
                     wifiNetworks.remove(network)
+                    refreshActiveWifi(context, dispatch = false)
                     recomputeAndDispatch()
                 }
             })
@@ -904,6 +960,7 @@ object IosStatusStateMonitor {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction("android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED")
             addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
             addAction(WifiManager.RSSI_CHANGED_ACTION)
             addAction(IosBarConfig.ACTION_RELOAD_CONFIG)
             if (BuildConfig.DEBUG) {
@@ -941,18 +998,29 @@ object IosStatusStateMonitor {
                     }
                     WifiManager.WIFI_STATE_CHANGED_ACTION -> {
                         val wifiState = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
-                        if (wifiState == WifiManager.WIFI_STATE_DISABLED && wifiNetworks.isNotEmpty()) {
+                        if (wifiState == WifiManager.WIFI_STATE_DISABLED) {
                             wifiNetworks.clear()
+                            wifiFallbackRssi = null
                             recomputeAndDispatch()
+                        } else if (wifiState == WifiManager.WIFI_STATE_ENABLED) {
+                            refreshActiveWifi(context, dispatch = true)
                         }
+                    }
+                    WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                        refreshActiveWifi(context, dispatch = true)
                     }
                     WifiManager.RSSI_CHANGED_ACTION -> {
                         val newRssi = intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, Int.MIN_VALUE)
-                        if (IosStatusRules.isValidWifiRssi(newRssi) && wifiNetworks.size == 1) {
-                            wifiNetworks.keys.firstOrNull()?.let { sole ->
-                                wifiNetworks[sole] = newRssi
-                                recomputeAndDispatch()
+                        if (IosStatusRules.isValidWifiRssi(newRssi)) {
+                            if (wifiFallbackRssi != null) {
+                                wifiFallbackRssi = newRssi
                             }
+                            if (wifiNetworks.size == 1) {
+                                wifiNetworks.keys.firstOrNull()?.let { sole ->
+                                    wifiNetworks[sole] = newRssi
+                                }
+                            }
+                            recomputeAndDispatch()
                         }
                     }
                     IosBarConfig.ACTION_RELOAD_CONFIG -> {
@@ -1285,9 +1353,14 @@ object IosStatusStateMonitor {
             }
         }
 
+        val effectiveRssis = if (wifiNetworks.isNotEmpty()) {
+            wifiNetworks.values
+        } else {
+            wifiFallbackRssi?.let { listOf(it) }.orEmpty()
+        }
         val (resolvedWifiConnected, resolvedWifiLevel) = IosStatusRules.resolveEffectiveWifiState(
-            wifiRssis = wifiNetworks.values,
-            defaultNetworkIsCellularOnly = defaultNetworkIsCellularOnly
+            wifiRssis = effectiveRssis,
+            defaultNetworkIsCellularOnly = defaultNetworkIsCellularOnly && wifiFallbackRssi == null
         )
         val next = NetworkDisplayState(
             airplaneMode = ov.airplane ?: airplaneMode,
