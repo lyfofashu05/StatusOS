@@ -330,18 +330,18 @@ class IosStatusModelsTest {
     }
 
     @Test
-    fun resolveLeadingAccessory_keepsSilentAndVibrateSystemDefaultAndShowsFocus() {
+    fun resolveLeadingAccessory_prioritizesFocusOverSilentAndVibrate() {
         assertEquals(LeadingAccessory.NONE, IosStatusRules.resolveLeadingAccessory(NetworkDisplayState()))
         assertEquals(
-            LeadingAccessory.NONE,
+            LeadingAccessory.VIBRATE,
             IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(vibrateOn = true))
         )
         assertEquals(
-            LeadingAccessory.NONE,
+            LeadingAccessory.SILENT,
             IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(silentOn = true))
         )
         assertEquals(
-            LeadingAccessory.NONE,
+            LeadingAccessory.SILENT,
             IosStatusRules.resolveLeadingAccessory(NetworkDisplayState(silentOn = true, vibrateOn = true))
         )
         assertEquals(

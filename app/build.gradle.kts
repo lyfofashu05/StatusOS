@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.lyfofashu05.statusos"
         minSdk = 28
         targetSdk = 35
-        versionCode = 239
-        versionName = "2.3.9-beta.1"
+        versionCode = 240
+        versionName = "2.4.0-beta.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

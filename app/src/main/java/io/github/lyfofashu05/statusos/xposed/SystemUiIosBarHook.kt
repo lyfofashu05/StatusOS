@@ -1,5 +1,6 @@
 package io.github.lyfofashu05.statusos.xposed
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -21,6 +22,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import de.robv.android.xposed.XC_MethodHook
@@ -102,6 +104,8 @@ object SystemUiIosBarHook {
     private var currentIslandAvoidTxPx: Float = 0f
 
     private val clocksHiddenForIsland = WeakHashMap<TextView, Boolean>()
+    private val accessoryAnimators = WeakHashMap<TextView, ValueAnimator>()
+    private val lastAccessoryKinds = WeakHashMap<TextView, IosStatusAccessorySpan.Kind?>()
     private val trackedEndLayoutListeners = WeakHashMap<View, Boolean>()
     private val trackedQsIconContainers = WeakHashMap<View, Boolean>()
     private val stockSbPadding = WeakHashMap<View, Pair<Int, Int>>()
@@ -419,7 +423,15 @@ object SystemUiIosBarHook {
         val clsName = child.javaClass.name.lowercase()
         val key = "$slot|$idName|$clsName"
 
-        // Never hide stock vibrate/silent, bluetooth, headset, hotspot/wifi_ap, rotate, alarm, or DND.
+        // Never hide stock bluetooth, headset, hotspot/wifi_ap, rotate, alarm, or DND.
+        val isRinger = slot == "mute" || slot == "volume" || slot == "vibrate" ||
+            slot == "silent" || slot == "ringer" || slot == "vibrate_mode" ||
+            slot == "mute_mode" || slot == "volume_mute" || slot == "volume_vibrate"
+        if (isRinger && config.isShowStatusAccessories()) {
+            // We render the traced, animated OriginOS vibrate & silent icons directly beside the clock.
+            // Collapse the stock mute slot on the right so it never floats in the middle with a gap.
+            return true
+        }
         if (slot in STOCK_KEEP_SLOTS ||
             STOCK_KEEP_KEYWORDS.any { slot.contains(it) || idName.contains(it) } ||
             slot.contains("wifi_ap") || slot.contains("tether") || idName.contains("hotspot")
@@ -473,25 +485,6 @@ object SystemUiIosBarHook {
         return false
     }
 
-    private fun isRingerIconSlot(child: View): Boolean {
-        val slot = (
-            runCatching { XposedHelpers.getObjectField(child, "mSlot") as? String }.getOrNull()
-                ?: runCatching { XposedHelpers.callMethod(child, "getSlot") as? String }.getOrNull()
-                ?: ""
-            ).lowercase()
-        return slot == "mute" || slot == "volume" || slot == "vibrate" || slot == "silent" || slot == "ringer"
-    }
-
-    private fun isStockRingerIconActive(child: View): Boolean {
-        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull()
-        if (iconObj != null) {
-            val iconVisible = runCatching { XposedHelpers.getBooleanField(iconObj, "visible") }.getOrNull()
-            if (iconVisible != null) return iconVisible
-        }
-        val state = IosStatusStateMonitor.getCurrentNetworkState()
-        return state.silentOn || state.vibrateOn
-    }
-
     private fun hideIconChild(child: View, stateTagId: Int, collapse: Boolean = false): Boolean {
         if (stateTagId != 0) {
             val state = child.getTag(stateTagId)
@@ -536,24 +529,6 @@ object SystemUiIosBarHook {
         return changed
     }
 
-    private fun isInsideSplitQs(view: View): Boolean {
-        var p: Any? = view
-        while (p is View) {
-            if (p.javaClass.name == CLS_SPLIT_QS_STATUS_BAR) return true
-            p = p.parent
-        }
-        return false
-    }
-
-    private fun isInsideKeyguardStatusBar(view: View): Boolean {
-        var p = view.parent
-        while (p is View) {
-            if (p.javaClass.name == CLS_KEYGUARD_STATUS_BAR_VIEW) return true
-            p = p.parent
-        }
-        return false
-    }
-
     private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
         val res = container.resources
         val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
@@ -576,7 +551,8 @@ object SystemUiIosBarHook {
                 hideIconChild(child, stateTagId, collapse = false)
             }
         } else {
-            // Keep all non-replaced stock icons (BT, headset, hotspot, rotate, vibrate, silent, alarm, etc.).
+            // Keep all non-replaced stock icons (BT, headset, hotspot, rotate, alarm, etc.) cleanly on the right.
+            // Replaced icons (network/wifi/airplane/volte/speed/mute-when-custom) collapse with View.GONE so zero gap remains.
             container.alpha = 1f
             var changed = false
             for (i in 0 until container.childCount) {
@@ -584,14 +560,8 @@ object SystemUiIosBarHook {
                 if (shouldHideStockSlot(child, config)) {
                     hiddenStockIcons[child] = true
                     if (hideIconChild(child, stateTagId, collapse = true)) changed = true
-                } else {
-                    if (hiddenStockIcons.remove(child) != null) {
-                        if (restoreIconChild(child, stateTagId)) changed = true
-                    }
-                    // OriginOS pushes slot='mute' into visibleState=HIDDEN (alpha=0); keep active silent/vibrate visible.
-                    if (isRingerIconSlot(child) && isStockRingerIconActive(child)) {
-                        if (restoreIconChild(child, stateTagId)) changed = true
-                    }
+                } else if (hiddenStockIcons.remove(child) != null) {
+                    if (restoreIconChild(child, stateTagId)) changed = true
                 }
             }
             if (changed) container.requestLayout()
@@ -599,22 +569,6 @@ object SystemUiIosBarHook {
     }
 
     private fun hookStatusIconContainer(classLoader: ClassLoader, config: HookConfig) {
-        runCatching {
-            val iconViewCls = XposedHelpers.findClass("com.android.systemui.statusbar.StatusBarIconView", classLoader)
-            XposedBridge.hookAllMethods(iconViewCls, "setVisibleState", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!config.isEnabled()) return
-                    val view = param.thisObject as? View ?: return
-                    if (!isRingerIconSlot(view) || !isStockRingerIconActive(view)) return
-                    if (isInsideSplitQs(view)) return
-                    val requested = param.args.firstOrNull() as? Int ?: return
-                    if (requested != 0 && (isInsidePhoneStatusBar(view) || (config.isSyncKeyguard() && isInsideKeyguardStatusBar(view)))) {
-                        param.args[0] = 0
-                    }
-                }
-            })
-        }.onFailure { XposedBridge.log("StatusOS: StatusBarIconView hook failed: $it") }
-
         runCatching {
             val blockableCls = XposedHelpers.findClass(CLS_BLOCKABLE_LINEAR_LAYOUT, classLoader)
             XposedBridge.hookAllMethods(blockableCls, "shouldShowByPolicy", object : XC_MethodHook() {
@@ -1306,7 +1260,9 @@ object SystemUiIosBarHook {
         if (!config.isShowStatusAccessories()) return null
         return when (IosStatusRules.resolveLeadingAccessory(IosStatusStateMonitor.getCurrentNetworkState())) {
             LeadingAccessory.FOCUS -> IosStatusAccessorySpan.Kind.FOCUS
-            else -> null
+            LeadingAccessory.SILENT -> IosStatusAccessorySpan.Kind.SILENT
+            LeadingAccessory.VIBRATE -> IosStatusAccessorySpan.Kind.VIBRATE
+            LeadingAccessory.NONE -> null
         }
     }
 
@@ -1320,18 +1276,59 @@ object SystemUiIosBarHook {
         return sb.toString()
     }
 
+    private fun playAccessoryAnimation(clock: TextView, span: IosStatusAccessorySpan) {
+        accessoryAnimators.remove(clock)?.cancel()
+        span.animProgress = 0f
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = when (span.kind) {
+                IosStatusAccessorySpan.Kind.VIBRATE -> 520L
+                IosStatusAccessorySpan.Kind.SILENT -> 480L
+                IosStatusAccessorySpan.Kind.FOCUS -> 320L
+            }
+            interpolator = LinearInterpolator()
+            addUpdateListener { va ->
+                span.animProgress = (va.animatedValue as? Float) ?: 1f
+                clock.invalidate()
+            }
+        }
+        accessoryAnimators[clock] = animator
+        clock.post { animator.start() }
+    }
+
     /**
-     * 时间旁预留一个图标位，专注优先于静音。
-     * 图标宽 13 pt，与数字墨迹相距约 4.7 pt，两者整体居中。
+     * Render the active Focus / Silent / Vibrate icon inline immediately beside the clock.
+     * Animates smoothly when the mode changes and collapses cleanly to zero width when off.
      */
     private fun appendStatusAccessories(time: CharSequence, clock: View, config: HookConfig): CharSequence {
-        val kind = desiredAccessoryKind(config) ?: return time
+        val kind = desiredAccessoryKind(config)
+        val tv = clock as? TextView
+        if (kind == null) {
+            if (tv != null) {
+                accessoryAnimators.remove(tv)?.cancel()
+                lastAccessoryKinds.remove(tv)
+            }
+            return time
+        }
         val dm = clock.resources.displayMetrics
         val pt = minOf(dm.widthPixels, dm.heightPixels) / 402f
+        val prevKind = if (tv != null) lastAccessoryKinds[tv] else kind
+        val shouldAnimate = tv != null && prevKind != kind
+        val span = IosStatusAccessorySpan(
+            kind = kind,
+            gapPx = 4.2f * pt,
+            sizePx = 13.0f * pt,
+            animProgress = if (shouldAnimate) 0f else 1f
+        )
+        if (tv != null) {
+            lastAccessoryKinds[tv] = kind
+            if (shouldAnimate) {
+                playAccessoryAnimation(tv, span)
+            }
+        }
         val ssb = SpannableStringBuilder(time)
         val at = ssb.length
         ssb.append('\uFFFC')
-        ssb.setSpan(IosStatusAccessorySpan(kind, 3.8f * pt, 13.0f * pt), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        ssb.setSpan(span, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         return ssb
     }
 

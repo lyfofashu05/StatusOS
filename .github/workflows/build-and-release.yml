@@ -164,10 +164,10 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Fixed stock silent & vibrate icon (\`slot='mute'\`)**: Hooked \`StatusBarIconView.setVisibleState\` on the top status bar and lockscreen (never QS) so active silent/vibrate icons stay in \`visibleState=ICON (0)\`, and updated \`restoreIconChild\` to call \`setVisibleState(0, false)\` + \`applyToView(child)\` alongside \`visibility=VISIBLE\` and \`alpha=1\`.
-          - **Wi-Fi icon clears immediately when off or disconnected**: Checks \`WifiManager.isWifiEnabled\`, clears both \`wifiNetworks\` and \`wifiFallbackRssi\` on \`WIFI_STATE_DISABLING\` / \`WIFI_STATE_DISABLED\` / disconnected \`NETWORK_STATE_CHANGED_ACTION\` / cellular-only default route, and drops stale \`connectionInfo\` fallback.
-          - **Network speed hides immediately when offline**: Checks active internet connectivity (\`ConnectivityManager.activeNetwork\` with \`NET_CAPABILITY_INTERNET\`) and clears the speed indicator instantly when both Wi-Fi and mobile data are disconnected or in airplane mode.
-          - **Removed \`B/s\` unit**: Smallest displayed network speed unit is now \`KB/s\` (e.g. \`0 KB/s\`, \`0.5 KB/s\`, \`1.5 KB/s\`).
+          - **Traced & animated OriginOS silent and vibrate icons beside the clock**: Recreated the exact rounded bell-with-slash (silent) and vertical phone + straight round-capped side bars (vibrate) glyphs directly beside the clock with damped bell-swing and haptic buzz micro-animations + spring scale-in on mode switch (priority: Focus > Silent > Vibrate).
+          - **No floating icon or gap in the middle**: Collapsed the stock \`mute\`/\`volume\`/\`vibrate\`/\`silent\`/\`ringer\` slot with \`View.GONE\` when custom accessories are enabled, keeping Bluetooth, headset, hotspot, auto-rotate, alarm, NFC, and other system icons cleanly on the right side with zero gap before the network cluster.
+          - **Auto-adjust layout when any element hides**: Turning off or disconnecting speed, VoLTE/VoNR, Wi-Fi, or silent/vibrate/focus immediately collapses its space and shifts remaining elements cleanly into place.
+          - **Retained \`2.3.9-beta.1\` fixes**: Immediate Wi-Fi icon clear on disconnect/off, offline speed auto-hide, and minimum speed unit set to \`KB/s\`.
 
           ### Assets
           EOF

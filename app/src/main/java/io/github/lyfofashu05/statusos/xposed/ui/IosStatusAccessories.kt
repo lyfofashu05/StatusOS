@@ -7,17 +7,17 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.text.style.ReplacementSpan
+import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.sin
 
-/** 在正方形内绘制时间旁的月亮或静音铃铛。 */
+/**
+ * Draws the traced OriginOS silent bell, vibrate phone-with-bars glyph, and Focus moon
+ * directly beside the clock, with smooth entrance/feedback micro-animations.
+ */
 object IosStatusGlyphs {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
     private val path = Path()
     private val cut = Path()
     private val slashPath = Path()
@@ -25,79 +25,152 @@ object IosStatusGlyphs {
     private val matrix = Matrix()
 
     /**
-     * 月亮轮廓按状态栏尺寸拟合，墨迹占满以 left、top 为起点、边长为 size 的方框。
+     * Focus crescent moon filling a square of [size] at ([left], [top]).
      */
-    fun drawMoon(canvas: Canvas, left: Float, top: Float, size: Float, color: Int) {
+    fun drawMoon(canvas: Canvas, left: Float, top: Float, size: Float, color: Int, progress: Float = 1f) {
+        val p = progress.coerceIn(0f, 1f)
+        val scale = springScale(p)
+        val saved = canvas.save()
+        canvas.scale(scale, scale, left + size * 0.5f, top + size * 0.5f)
         path.reset()
         path.addCircle(left + size * 0.520f, top + size * 0.480f, size * 0.520f, Path.Direction.CW)
         cut.reset()
         cut.addCircle(left + size * 0.775f, top + size * 0.220f, size * 0.440f, Path.Direction.CW)
         path.op(cut, Path.Op.DIFFERENCE)
-        paint.color = color
+        paint.color = applyAlpha(color, p)
         canvas.drawPath(path, paint)
+        canvas.restoreToCount(saved)
     }
 
-    /** 铃铛由圆顶、对称钟身、圆角底边和独立铃舌组成，带有镂空间隙的斜线与水平线成 45°。 */
-    fun drawBellSlash(canvas: Canvas, left: Float, top: Float, size: Float, color: Int) {
+    /**
+     * Traced OriginOS silent icon: rounded solid bell dome with soft top knob, flared rounded
+     * bottom skirt, detached half-circle clapper, and bold 45° diagonal slash with cutout gap.
+     * Animates with a subtle bell swing and scale pop when activated.
+     */
+    fun drawBellSlash(canvas: Canvas, left: Float, top: Float, size: Float, color: Int, progress: Float = 1f) {
         val s = size
-        path.reset()
+        val p = progress.coerceIn(0f, 1f)
+        val damp = 1f - p
+        val swingDeg = sin(p * 4.0 * PI).toFloat() * damp * 15f
+        val scale = springScale(p)
+        val pivotX = left + s * 0.50f
+        val pivotY = top + s * 0.14f
 
-        // 合并圆顶、对称钟身与底沿，底边位于高度的 79%。
-        path.moveTo(left + s * 0.50f, top + s * 0.015f)
-        path.cubicTo(left + s * 0.57f, top + s * 0.015f, left + s * 0.60f, top + s * 0.065f, left + s * 0.605f, top + s * 0.115f)
-        path.cubicTo(left + s * 0.745f, top + s * 0.155f, left + s * 0.795f, top + s * 0.29f, left + s * 0.80f, top + s * 0.47f)
-        path.cubicTo(left + s * 0.805f, top + s * 0.61f, left + s * 0.865f, top + s * 0.665f, left + s * 0.92f, top + s * 0.715f)
-        path.cubicTo(left + s * 0.955f, top + s * 0.745f, left + s * 0.94f, top + s * 0.79f, left + s * 0.88f, top + s * 0.79f)
-        path.lineTo(left + s * 0.12f, top + s * 0.79f)
-        path.cubicTo(left + s * 0.06f, top + s * 0.79f, left + s * 0.045f, top + s * 0.745f, left + s * 0.08f, top + s * 0.715f)
-        path.cubicTo(left + s * 0.135f, top + s * 0.665f, left + s * 0.195f, top + s * 0.61f, left + s * 0.20f, top + s * 0.47f)
-        path.cubicTo(left + s * 0.205f, top + s * 0.29f, left + s * 0.255f, top + s * 0.155f, left + s * 0.395f, top + s * 0.115f)
-        path.cubicTo(left + s * 0.40f, top + s * 0.065f, left + s * 0.43f, top + s * 0.015f, left + s * 0.50f, top + s * 0.015f)
+        val saved = canvas.save()
+        canvas.translate(0f, 0f)
+        canvas.scale(scale, scale, left + s * 0.50f, top + s * 0.50f)
+        canvas.rotate(swingDeg, pivotX, pivotY)
+
+        path.reset()
+        // Smooth dome bell + top handle + flared rounded skirt.
+        path.moveTo(left + s * 0.50f, top + s * 0.04f)
+        path.cubicTo(left + s * 0.65f, top + s * 0.04f, left + s * 0.79f, top + s * 0.16f, left + s * 0.80f, top + s * 0.36f)
+        path.cubicTo(left + s * 0.805f, top + s * 0.54f, left + s * 0.86f, top + s * 0.63f, left + s * 0.915f, top + s * 0.695f)
+        path.cubicTo(left + s * 0.95f, top + s * 0.735f, left + s * 0.93f, top + s * 0.79f, left + s * 0.865f, top + s * 0.79f)
+        path.lineTo(left + s * 0.135f, top + s * 0.79f)
+        path.cubicTo(left + s * 0.07f, top + s * 0.79f, left + s * 0.05f, top + s * 0.735f, left + s * 0.085f, top + s * 0.695f)
+        path.cubicTo(left + s * 0.14f, top + s * 0.63f, left + s * 0.195f, top + s * 0.54f, left + s * 0.20f, top + s * 0.36f)
+        path.cubicTo(left + s * 0.21f, top + s * 0.16f, left + s * 0.35f, top + s * 0.04f, left + s * 0.50f, top + s * 0.04f)
         path.close()
 
-        // 下半圆铃舌与钟身之间留出边长 6.5% 的间隔。
-        val clapperR = s * 0.135f
-        val clapperTop = top + s * 0.855f
-        rect.set(left + s * 0.50f - clapperR, clapperTop - clapperR, left + s * 0.50f + clapperR, clapperTop + clapperR)
+        // Detached rounded half-circle clapper centered below the bell skirt.
+        val clapperR = s * 0.14f
+        val clapperTop = top + s * 0.845f
+        rect.set(
+            left + s * 0.50f - clapperR,
+            clapperTop - clapperR,
+            left + s * 0.50f + clapperR,
+            clapperTop + clapperR
+        )
         path.moveTo(left + s * 0.50f + clapperR, clapperTop)
         path.arcTo(rect, 0f, 180f, false)
         path.close()
 
-        // 沿 45° 对角线挖出空隙，再并入圆头斜线。
-        buildRoundedSlash(cut, left + s * 0.51f, top + s * 0.50f, s * 1.24f, s * 0.21f)
+        // Cut clean diagonal channel and union a bold rounded 45° slash from top-left to bottom-right.
+        buildRoundedSlash(cut, left + s * 0.505f, top + s * 0.495f, s * 1.24f, s * 0.205f)
         path.op(cut, Path.Op.DIFFERENCE)
-        buildRoundedSlash(slashPath, left + s * 0.51f, top + s * 0.50f, s * 1.22f, s * 0.082f)
+        val slashLen = s * (0.25f + 0.94f * p.coerceAtMost(1f))
+        buildRoundedSlash(slashPath, left + s * 0.505f, top + s * 0.495f, slashLen, s * 0.095f)
         path.op(slashPath, Path.Op.UNION)
 
-        paint.color = color
+        paint.color = applyAlpha(color, p)
         canvas.drawPath(path, paint)
+        canvas.restoreToCount(saved)
     }
 
     /**
-     * Draw a bold rounded smartphone body flanked by symmetrical vibration wave arcs.
-     * Matches the visual weight and bounding box of [drawMoon] and [drawBellSlash].
+     * Traced OriginOS vibrate icon: solid rounded vertical smartphone body flanked on each side
+     * by two straight vertical round-capped pill bars (inner taller, outer shorter).
+     * Animates with a crisp damped horizontal buzz shake and pulsing side bars when activated.
      */
-    fun drawVibrate(canvas: Canvas, left: Float, top: Float, size: Float, color: Int) {
+    fun drawVibrate(canvas: Canvas, left: Float, top: Float, size: Float, color: Int, progress: Float = 1f) {
         val s = size
-        paint.color = color
-        // Solid phone silhouette centered inside the icon square.
-        rect.set(left + s * 0.30f, top + s * 0.14f, left + s * 0.70f, top + s * 0.86f)
+        val p = progress.coerceIn(0f, 1f)
+        val damp = 1f - p
+        val shakeX = sin(p * 6.0 * PI).toFloat() * damp * s * 0.11f
+        val barAlpha = applyAlpha(color, (0.35f + 0.65f * p).coerceAtMost(1f))
+        val bodyAlpha = applyAlpha(color, p)
+        val scale = springScale(p)
+        val cy = top + s * 0.50f
+
+        val saved = canvas.save()
+        canvas.scale(scale, scale, left + s * 0.50f, cy)
+        canvas.translate(shakeX, 0f)
+
+        // Centered vertical rounded phone body.
+        paint.color = bodyAlpha
+        val bodyW = s * 0.36f
+        val bodyH = s * 0.68f
+        val bodyL = left + (s - bodyW) * 0.5f
+        val bodyT = cy - bodyH * 0.5f
+        rect.set(bodyL, bodyT, bodyL + bodyW, bodyT + bodyH)
         canvas.drawRoundRect(rect, s * 0.085f, s * 0.085f, paint)
 
-        // Two symmetrical curved vibration lines on each side.
-        wavePaint.strokeWidth = s * 0.075f
-        wavePaint.color = color
-        val cy = top + s * 0.50f
-        // Inner arcs.
-        rect.set(left + s * 0.14f, cy - s * 0.24f, left + s * 0.36f, cy + s * 0.24f)
-        canvas.drawArc(rect, 130f, 100f, false, wavePaint)
-        rect.set(left + s * 0.64f, cy - s * 0.24f, left + s * 0.86f, cy + s * 0.24f)
-        canvas.drawArc(rect, -50f, 100f, false, wavePaint)
-        // Outer shorter arcs.
-        rect.set(left + s * 0.02f, cy - s * 0.17f, left + s * 0.20f, cy + s * 0.17f)
-        canvas.drawArc(rect, 130f, 100f, false, wavePaint)
-        rect.set(left + s * 0.80f, cy - s * 0.17f, left + s * 0.98f, cy + s * 0.17f)
-        canvas.drawArc(rect, -50f, 100f, false, wavePaint)
+        // Side vertical pill bars (inner taller, outer shorter) matching OriginOS vibrate glyph.
+        val barW = s * 0.068f
+        val barR = barW * 0.5f
+        val innerGap = s * 0.072f
+        val outerGap = s * 0.062f
+        val innerScale = 1f + sin(p * 4.0 * PI).toFloat() * damp * 0.14f
+        val outerScale = 1f + sin(p * 4.0 * PI - 0.7).toFloat() * damp * 0.22f
+        val innerH = s * 0.34f * innerScale
+        val outerH = s * 0.16f * outerScale
+        val outerOffsetX = damp * sin(p * 4.0 * PI).toFloat() * s * 0.03f
+
+        paint.color = barAlpha
+
+        // Left inner bar
+        val liL = bodyL - innerGap - barW
+        rect.set(liL, cy - innerH * 0.5f, liL + barW, cy + innerH * 0.5f)
+        canvas.drawRoundRect(rect, barR, barR, paint)
+
+        // Right inner bar
+        val riL = bodyL + bodyW + innerGap
+        rect.set(riL, cy - innerH * 0.5f, riL + barW, cy + innerH * 0.5f)
+        canvas.drawRoundRect(rect, barR, barR, paint)
+
+        // Left outer bar
+        val loL = liL - outerGap - barW - outerOffsetX
+        rect.set(loL, cy - outerH * 0.5f, loL + barW, cy + outerH * 0.5f)
+        canvas.drawRoundRect(rect, barR, barR, paint)
+
+        // Right outer bar
+        val roL = riL + barW + outerGap + outerOffsetX
+        rect.set(roL, cy - outerH * 0.5f, roL + barW, cy + outerH * 0.5f)
+        canvas.drawRoundRect(rect, barR, barR, paint)
+
+        canvas.restoreToCount(saved)
+    }
+
+    private fun springScale(p: Float): Float {
+        if (p >= 1f) return 1f
+        val overshoot = 1f + sin(p * PI).toFloat() * (1f - p) * 0.14f
+        return (0.72f + 0.28f * p) * overshoot
+    }
+
+    private fun applyAlpha(color: Int, factor: Float): Int {
+        val a = (android.graphics.Color.alpha(color) * factor.coerceIn(0f, 1f)).toInt()
+        return (color and 0x00FFFFFF) or (a shl 24)
     }
 
     private fun buildRoundedSlash(out: Path, cx: Float, cy: Float, length: Float, thickness: Float) {
@@ -112,12 +185,14 @@ object IosStatusGlyphs {
 }
 
 /**
- * Icon rendered inline with the clock text so both center/align together.
+ * Animated icon rendered inline immediately beside the clock text so it moves tightly
+ * with the clock and auto-adjusts when hidden (zero leftover gap).
  */
 class IosStatusAccessorySpan(
     val kind: Kind,
     private val gapPx: Float,
-    private val sizePx: Float
+    private val sizePx: Float,
+    @Volatile var animProgress: Float = 1f
 ) : ReplacementSpan() {
 
     enum class Kind { VIBRATE, SILENT, FOCUS }
@@ -141,9 +216,9 @@ class IosStatusAccessorySpan(
         paint.getTextBounds("0", 0, 1, digitBounds)
         val glyphTop = y + digitBounds.exactCenterY() - sizePx * 0.5f
         when (kind) {
-            Kind.VIBRATE -> IosStatusGlyphs.drawVibrate(canvas, x + gapPx, glyphTop, sizePx, paint.color)
-            Kind.SILENT -> IosStatusGlyphs.drawBellSlash(canvas, x + gapPx, glyphTop, sizePx, paint.color)
-            Kind.FOCUS -> IosStatusGlyphs.drawMoon(canvas, x + gapPx, glyphTop, sizePx, paint.color)
+            Kind.VIBRATE -> IosStatusGlyphs.drawVibrate(canvas, x + gapPx, glyphTop, sizePx, paint.color, animProgress)
+            Kind.SILENT -> IosStatusGlyphs.drawBellSlash(canvas, x + gapPx, glyphTop, sizePx, paint.color, animProgress)
+            Kind.FOCUS -> IosStatusGlyphs.drawMoon(canvas, x + gapPx, glyphTop, sizePx, paint.color, animProgress)
         }
     }
 }
