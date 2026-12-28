@@ -76,13 +76,28 @@
             <View style="@style/Line" />
             <androidx.appcompat.widget.SwitchCompat android:id="@+id/swSyncKeyguard" style="@style/Setting" android:text="@string/settings_keyguard" />
             <View style="@style/Line" />
-            <androidx.appcompat.widget.SwitchCompat android:id="@+id/swHideOtherIcons" style="@style/Setting" android:text="@string/settings_other" />
-            <View style="@style/Line" />
             <androidx.appcompat.widget.SwitchCompat android:id="@+id/swShowAccessories" style="@style/Setting" android:text="@string/settings_accessories" />
             <View style="@style/Line" />
             <androidx.appcompat.widget.SwitchCompat android:id="@+id/swVolteVonr" style="@style/Setting" android:text="@string/settings_volte_vonr" />
             <View style="@style/Line" />
             <androidx.appcompat.widget.SwitchCompat android:id="@+id/swNetworkSpeed" style="@style/Setting" android:text="@string/settings_network_speed" />
+            <View style="@style/Line" />
+            <TextView
+                android:id="@+id/btnImportFont"
+                style="@style/Setting"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="@string/font_import_title" />
+            <TextView
+                android:id="@+id/tvFontStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="16dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp"
+                android:textColor="@color/secondary"
+                android:textSize="13sp" />
             <View style="@style/Line" />
             <TextView android:id="@+id/tvScaleLabel" style="@style/Setting" />
             <com.google.android.material.slider.Slider

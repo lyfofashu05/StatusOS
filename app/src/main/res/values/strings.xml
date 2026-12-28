@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">VTIOS</string>
+    <string name="app_name">StatusOS</string>
     <string name="qs_tile_wifi_calling">Wi-Fi Calling</string>
     <string name="xposed_description">iOS-style status bar, control center, volume panel, unified corners, and video brightness continuity for OriginOS 7, including the Wi-Fi Calling tile.</string>
     <string name="settings_brightness">Display &amp; Brightness</string>
@@ -20,10 +20,16 @@
     <string name="settings_dual">Stacked dual-SIM signal</string>
     <string name="settings_capsule">Capsule battery with percentage</string>
     <string name="settings_keyguard">Sync lock screen status bar</string>
-    <string name="settings_other">Hide all other system icons</string>
     <string name="settings_accessories">Focus mode icon</string>
     <string name="settings_volte_vonr">VoLTE &amp; VoNR badges</string>
     <string name="settings_network_speed">Network speed indicator</string>
+    <string name="settings_font">Status bar font</string>
+    <string name="font_import_title">Import sfpro.ttf</string>
+    <string name="font_status_custom">Active: custom sfpro.ttf</string>
+    <string name="font_status_builtin">Active: built-in Inter (tap above to import sfpro.ttf)</string>
+    <string name="font_import_ok">sfpro.ttf imported. Tap Apply &amp; Restart UI to update System UI.</string>
+    <string name="font_import_invalid">Selected file is not a valid TTF/OTF font.</string>
+    <string name="font_import_failed">Could not import font file.</string>
     <string name="settings_scale">Icon scale</string>
     <string name="settings_clock">Clock size</string>
     <string name="settings_restart">Apply &amp; Restart UI</string>

@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.VTIOS" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.StatusOS" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
         <item name="colorPrimary">@color/accent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

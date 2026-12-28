@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VTIOS"
+rootProject.name = "StatusOS"
 include(":app")

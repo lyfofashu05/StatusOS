@@ -4,16 +4,16 @@ plugins {
 }
 
 android {
-    namespace = "io.github.xkkabishou.vtios"
+    namespace = "io.github.lyfofashu05.statusos"
     compileSdk = 35
     buildToolsVersion = "35.0.1"
 
     defaultConfig {
-        applicationId = "io.github.xkkabishou.vtios"
+        applicationId = "io.github.lyfofashu05.statusos"
         minSdk = 28
         targetSdk = 35
-        versionCode = 234
-        versionName = "2.3.4-beta.1"
+        versionCode = 235
+        versionName = "2.3.5-beta.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

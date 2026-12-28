@@ -80,7 +80,7 @@ jobs:
             test -f "$APK"
             ENTRY=$(unzip -p "$APK" assets/xposed_init | tr -d '[:space:]')
             echo "xposed_init: $ENTRY"
-            test "$ENTRY" = "io.github.xkkabishou.vtios.xposed.IosBarEntry"
+            test "$ENTRY" = "io.github.lyfofashu05.statusos.xposed.IosBarEntry"
             "$BUILD_TOOLS/aapt2" dump badging "$APK" | head -n 5
             "$BUILD_TOOLS/aapt2" dump xmltree "$APK" --file AndroidManifest.xml | grep -E "xposedmodule|xposedminversion|xposedsharedprefs|xposedscope|ACTION_WFC_STATUS_CHANGED"
             unzip -l "$APK" | grep -E "classes[0-9]*\.dex"
@@ -96,12 +96,12 @@ jobs:
         run: |
           mkdir -p dist
           VERSION_NAME="${{ steps.version.outputs.name }}"
-          DEBUG_APK="dist/VTIOS-${VERSION_NAME}-debug.apk"
+          DEBUG_APK="dist/StatusOS-${VERSION_NAME}-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$DEBUG_APK"
 
           if [[ -n "$SIGNING_KEYSTORE_BASE64" && -n "$SIGNING_STORE_PASSWORD" && -n "$SIGNING_KEY_ALIAS" ]]; then
             echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
-            RELEASE_APK="dist/VTIOS-${VERSION_NAME}.apk"
+            RELEASE_APK="dist/StatusOS-${VERSION_NAME}.apk"
             KEY_PASS_VAR="SIGNING_STORE_PASSWORD"
             if [[ -n "$SIGNING_KEY_PASSWORD" ]]; then
               KEY_PASS_VAR="SIGNING_KEY_PASSWORD"
@@ -117,7 +117,7 @@ jobs:
             rm -f /tmp/release.keystore
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/VTIOS-${VERSION_NAME}-release-unsigned.apk"
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/StatusOS-${VERSION_NAME}-release-unsigned.apk"
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -127,7 +127,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: VTIOS-${{ steps.version.outputs.name }}
+          name: StatusOS-${{ steps.version.outputs.name }}
           path: dist/*
 
       - name: Upload lint and test reports on failure
@@ -161,24 +161,22 @@ jobs:
 
           NOTES_FILE=$(mktemp)
           cat > "$NOTES_FILE" <<EOF
-          ## VTIOS ${VERSION_NAME}
+          ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Stock vibrate & silent icons**: Removed custom inline vibrate/silent icons beside the clock so the system uses stock icons natively.
-          - **Keep all non-replaced system icons**: Bluetooth, headset, hotspot, auto-rotate, vibrate, silent, alarm, and other stock icons stay visible by default (only stock icons directly replaced by VTIOS are hidden).
-          - **Exact VoLTE / VoNR alignment**: Left-aligned \`Vo\` directly above \`LTE\` / \`NR\` on the exact same vertical edge (\`V\` aligned with \`L\` / \`N\`).
-          - **Centered network speed indicator**: Unit (\`B/s\`, \`KB/s\`, \`MB/s\`) centered directly under the number, with its toggle under Status Bar Details.
-          - **iOS-matched variable typography**: Bundled OFL-licensed \`InterVariable.ttf\` (with exact iOS weights 500–800 & tabular numerals) plus automatic override support for a user-supplied \`sfpro.ttf\` at \`/data/local/tmp/sfpro.ttf\` or \`/sdcard/Android/data/io.github.xkkabishou.vtios/files/sfpro.ttf\`.
-          - **Uniform component sizing**: Balanced \`Vo/LTE\`, \`Vo/NR\`, speed, \`4G/5G\`, signal bars, and battery body to match the same ~11.3 dp optical height.
-          - **Monochrome charging battery**: Removed the green fill when charging; uses monochrome black/white fill with the knocked-out lightning bolt.
+          - **Rebranded to StatusOS**: Renamed app to \`StatusOS\`, package to \`io.github.lyfofashu05.statusos\`, and repository to \`lyfofashu05/StatusOS\`.
+          - **New minimal app icon**: Monochrome dark squircle with status bar signal bars and capsule battery glyph.
+          - **Stock silent & vibrate icons fixed**: Removed the \`Hide all other system icons\` toggle completely so stale preferences can never hide system icons. Preserved \`start_side_notif_and_chip_container\`, non-notification children of \`notification_icon_area\`, and lockscreen \`vivo_keyguard_left_status_icons\` so stock silent/vibrate icons stay visible right next to the clock.
+          - **Smooth Control Center slide-down morph**: Fixed a bug where \`StatusIconContainer\` forced \`alpha = 1\` on portrait split QS containers while pulling down, suppressing stock QS icon flash/distortion and holding header \`alpha = 0\` until horizontal alignment snaps into place.
+          - **Uniform font + one-tap \`sfpro.ttf\` importer**: Applied \`StatusBarFont\` consistently across the status bar, clock, carrier, battery, control center, and module UI, with a one-tap **Import sfpro.ttf** row in Status Bar Details (OFL-1.1 \`InterVariable.ttf\` remains bundled as fallback).
 
           ### Assets
           EOF
           if [[ "${{ steps.artifacts.outputs.signed }}" == "true" ]]; then
-            echo "- \`VTIOS-${VERSION_NAME}.apk\`: Signed release build (R8 minified)." >> "$NOTES_FILE"
+            echo "- \`StatusOS-${VERSION_NAME}.apk\`: Signed release build (R8 minified)." >> "$NOTES_FILE"
           else
-            echo "- \`VTIOS-${VERSION_NAME}-debug.apk\`: Ready-to-install debug-signed build." >> "$NOTES_FILE"
-            echo "- \`VTIOS-${VERSION_NAME}-release-unsigned.apk\`: R8-minified unsigned release APK (sign with your own keystore if distributing)." >> "$NOTES_FILE"
+            echo "- \`StatusOS-${VERSION_NAME}-debug.apk\`: Ready-to-install debug-signed build." >> "$NOTES_FILE"
+            echo "- \`StatusOS-${VERSION_NAME}-release-unsigned.apk\`: R8-minified unsigned release APK (sign with your own keystore if distributing)." >> "$NOTES_FILE"
           fi
           echo "- \`SHA256SUMS.txt\`: SHA-256 checksums for all APKs." >> "$NOTES_FILE"
 
@@ -186,7 +184,7 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
             gh release edit "$TAG" --notes-file "$NOTES_FILE" --prerelease="$PRERELEASE"
           else
-            FLAGS=(--title "VTIOS ${VERSION_NAME}" --notes-file "$NOTES_FILE")
+            FLAGS=(--title "StatusOS ${VERSION_NAME}" --notes-file "$NOTES_FILE")
             if [[ "$PRERELEASE" == "true" ]]; then
               FLAGS+=(--prerelease)
             fi
