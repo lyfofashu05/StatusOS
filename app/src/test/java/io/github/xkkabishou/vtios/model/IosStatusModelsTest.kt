@@ -773,8 +773,7 @@ class IosStatusModelsTest {
         assertEquals(80, kgIdle.paddingEndPx)
         assertEquals(0f, kgIdle.extraBatteryShiftPx, 0.01f)
 
-        // Battery right edge must be monotonically non-decreasing as island expands.
-        var prevBatteryRight = 1360f - idle.paddingEndPx + idle.extraBatteryShiftPx
+        // Across all island widths, never shift left of stock (1360 px) and always stay clear of the island.
         for (islandW in listOf(0, 400, 604, 720, 860, 960, 1040, 1120, 1160)) {
             val e = IosStatusRules.iosEarsPx(1440, 679f, 761f, islandWidthPx = islandW.toFloat())
             val maxCluster = (e[3] - e[2] - 100f).toInt().coerceAtLeast(0)
@@ -795,10 +794,19 @@ class IosStatusModelsTest {
             )
             val batteryRight = 1360f - p.paddingEndPx + p.extraBatteryShiftPx
             assertTrue(
-                "Battery shifted left at islandW=$islandW ($batteryRight < $prevBatteryRight)",
-                batteryRight >= prevBatteryRight - 0.5f
+                "Battery shifted inside stock right edge at islandW=$islandW ($batteryRight < 1360)",
+                batteryRight >= 1360f - 0.5f
             )
-            prevBatteryRight = maxOf(prevBatteryRight, batteryRight)
+            if (maxOf(1360f, e[3]) - e[2] >= 100f + drawnCluster) {
+                assertTrue(
+                    "Trailing group overlapped island at islandW=$islandW (${batteryRight - 100f - drawnCluster} < ${e[2]})",
+                    batteryRight - 100f - drawnCluster >= e[2] - 1f
+                )
+            }
+            assertTrue(
+                "Battery exceeded outer bound at islandW=$islandW ($batteryRight > ${maxOf(1360f, e[3])})",
+                batteryRight <= maxOf(1360f, e[3]) + 0.5f
+            )
         }
     }
 }
