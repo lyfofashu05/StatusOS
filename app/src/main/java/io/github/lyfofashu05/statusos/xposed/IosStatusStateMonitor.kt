@@ -166,6 +166,9 @@ object IosStatusStateMonitor {
     private var vibrateOn = false
 
     @Volatile
+    private var mobileDataEnabled = true
+
+    @Volatile
     private var screenInteractive = true
 
     @Volatile
@@ -939,8 +942,52 @@ object IosStatusStateMonitor {
         }.getOrDefault(false)
     }
 
+    private fun readMobileDataEnabled(context: Context): Boolean {
+        val dataSubId = defaultDataSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+        val telEnabled = runCatching {
+            val baseTel = context.getSystemService(TelephonyManager::class.java) ?: return@runCatching null
+            val tel = if (dataSubId != null) baseTel.createForSubscriptionId(dataSubId) else baseTel
+            tel.isDataEnabled
+        }.getOrNull()
+        val settingsEnabled = runCatching {
+            val cr = context.contentResolver
+            if (dataSubId != null) {
+                Settings.Global.getInt(cr, "mobile_data$dataSubId", Settings.Global.getInt(cr, "mobile_data", 1)) != 0
+            } else {
+                Settings.Global.getInt(cr, "mobile_data", 1) != 0
+            }
+        }.getOrNull()
+        val enabled = telEnabled ?: settingsEnabled ?: true
+        val changed = mobileDataEnabled != enabled
+        mobileDataEnabled = enabled
+        return changed
+    }
+
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun registerReceiversAndObservers(context: Context) {
+        runCatching {
+            readMobileDataEnabled(context)
+            val dataObserver = object : ContentObserver(mainHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    if (readMobileDataEnabled(context)) {
+                        recomputeAndDispatch()
+                    }
+                }
+            }
+            context.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor("mobile_data"),
+                false,
+                dataObserver
+            )
+            val dataSubId = defaultDataSubId
+            if (dataSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && dataSubId >= 0) {
+                context.contentResolver.registerContentObserver(
+                    Settings.Global.getUriFor("mobile_data$dataSubId"),
+                    false,
+                    dataObserver
+                )
+            }
+        }
         runCatching {
             readIndicators(context)
             context.contentResolver.registerContentObserver(
@@ -1389,6 +1436,7 @@ object IosStatusStateMonitor {
         }
 
         val wifiEnabled = appContext?.let { ctx ->
+            readMobileDataEnabled(ctx)
             runCatching { ctx.getSystemService(WifiManager::class.java)?.isWifiEnabled ?: false }.getOrDefault(false)
         } ?: false
         val effectiveRssis = if (!wifiEnabled) {
@@ -1412,7 +1460,8 @@ object IosStatusStateMonitor {
             focusOn = ov.focus ?: focusOn,
             silentOn = ov.silent ?: silentOn,
             vibrateOn = ov.vibrate ?: vibrateOn,
-            networkSpeedBytesPerSec = ov.speedBps ?: effectiveSpeed
+            networkSpeedBytesPerSec = ov.speedBps ?: effectiveSpeed,
+            mobileDataEnabled = mobileDataEnabled
         )
         currentState = next
 

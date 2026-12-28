@@ -164,10 +164,9 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Traced & animated OriginOS silent and vibrate icons beside the clock**: Recreated the exact rounded bell-with-slash (silent) and vertical phone + straight round-capped side bars (vibrate) glyphs directly beside the clock with damped bell-swing and haptic buzz micro-animations + spring scale-in on mode switch (priority: Focus > Silent > Vibrate).
-          - **No floating icon or gap in the middle**: Collapsed the stock \`mute\`/\`volume\`/\`vibrate\`/\`silent\`/\`ringer\` slot with \`View.GONE\` when custom accessories are enabled, keeping Bluetooth, headset, hotspot, auto-rotate, alarm, NFC, and other system icons cleanly on the right side with zero gap before the network cluster.
-          - **Auto-adjust layout when any element hides**: Turning off or disconnecting speed, VoLTE/VoNR, Wi-Fi, or silent/vibrate/focus immediately collapses its space and shifts remaining elements cleanly into place.
-          - **Retained \`2.3.9-beta.1\` fixes**: Immediate Wi-Fi icon clear on disconnect/off, offline speed auto-hide, and minimum speed unit set to \`KB/s\`.
+          - **Hide 4G/5G/3G/E icon when mobile data is off**: Added \`mobileDataEnabled\` tracking via \`TelephonyManager.isDataEnabled\` + \`Settings.Global.mobile_data\` observer; when data is turned off, the RAT label disappears immediately while cellular signal bars stay visible and layout auto-adjusts.
+          - **Eliminate right-side system icon gaps**: Collapsed direct \`system_icons\` replaced siblings with \`View.GONE\`, trimmed extra \`paddingEnd\`/\`marginEnd\` on \`StatusIconContainer\`, and repacked all remaining stock icons (BT, headset, hotspot, auto-rotate, alarm, NFC, etc.) flush right with a tight \`2.5 dp\` gap directly against the network cluster.
+          - **Retained \`2.4.0-beta.1\` features**: Traced & animated OriginOS silent and vibrate icons directly beside the clock with damped bell-swing / buzz animations and zero middle floating icon.
 
           ### Assets
           EOF

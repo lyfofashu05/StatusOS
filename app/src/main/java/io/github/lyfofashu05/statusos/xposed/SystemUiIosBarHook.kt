@@ -529,6 +529,28 @@ object SystemUiIosBarHook {
         return changed
     }
 
+    private fun repackVisibleStockIcons(container: ViewGroup, config: HookConfig) {
+        if (!config.isEnabled() || isSplitQsIconContainer(container)) return
+        val w = container.width
+        if (w <= 0) return
+        val d = container.resources.displayMetrics.density
+        val gapPx = 2.5f * d
+        var cursorRight = (w - container.paddingEnd).toFloat()
+        for (i in container.childCount - 1 downTo 0) {
+            val child = container.getChildAt(i)
+            if (child.visibility != View.VISIBLE || child.alpha <= 0.01f) continue
+            if (hiddenStockIcons.containsKey(child)) continue
+            val cw = child.width
+            if (cw <= 0) continue
+            val targetLeft = cursorRight - cw
+            val targetTx = targetLeft - child.left
+            if (kotlin.math.abs(child.translationX - targetTx) >= 0.5f) {
+                child.translationX = targetTx
+            }
+            cursorRight = targetLeft - gapPx
+        }
+    }
+
     private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
         val res = container.resources
         val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
@@ -564,6 +586,7 @@ object SystemUiIosBarHook {
                     if (restoreIconChild(child, stateTagId)) changed = true
                 }
             }
+            repackVisibleStockIcons(container, config)
             if (changed) container.requestLayout()
         }
     }
@@ -1013,6 +1036,20 @@ object SystemUiIosBarHook {
                     synchronized(containerToCluster) {
                         containerToCluster[statusIcons] = WeakReference(cluster)
                     }
+                    if (statusIcons.paddingEnd != 0) {
+                        statusIcons.setPaddingRelative(
+                            statusIcons.paddingStart,
+                            statusIcons.paddingTop,
+                            0,
+                            statusIcons.paddingBottom
+                        )
+                    }
+                    (statusIcons.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                        if (mlp.marginEnd != 0) {
+                            mlp.marginEnd = 0
+                            statusIcons.layoutParams = mlp
+                        }
+                    }
                     if (statusIcons is ViewGroup) {
                         applyStockIconVisibility(statusIcons, config)
                     } else {
@@ -1026,7 +1063,7 @@ object SystemUiIosBarHook {
                     if (sib === statusIcons || sib === batteryView || sib === cluster) continue
                     if (shouldHideStockSlot(sib, config)) {
                         hiddenStockIcons[sib] = true
-                        hideIconChild(sib, stateTagId)
+                        hideIconChild(sib, stateTagId, collapse = true)
                     } else if (hiddenStockIcons.remove(sib) != null) {
                         restoreIconChild(sib, stateTagId)
                     }

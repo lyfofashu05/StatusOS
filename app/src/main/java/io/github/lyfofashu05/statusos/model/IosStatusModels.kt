@@ -93,7 +93,9 @@ data class NetworkDisplayState(
     /** Vibrate icon shown next to the clock when ringer mode is VIBRATE. */
     val vibrateOn: Boolean = false,
     /** Combined RX+TX network speed in bytes/sec, or negative when hidden/unavailable. */
-    val networkSpeedBytesPerSec: Long = -1L
+    val networkSpeedBytesPerSec: Long = -1L,
+    /** False when mobile data is turned off; hides 4G/5G/3G/E RAT label while keeping signal bars. */
+    val mobileDataEnabled: Boolean = true
 )
 
 data class BatteryDisplayState(
@@ -198,6 +200,7 @@ object IosStatusRules {
     fun resolveVisibleRatLabel(state: NetworkDisplayState): String? {
         if (state.airplaneMode) return null
         if (state.wifiConnected) return null
+        if (!state.mobileDataEnabled) return null
         val ordered = orderSimsForIos(state.sims)
         val primary = ordered.firstOrNull { it.isDataSim && it.inService }
             ?: ordered.firstOrNull { it.inService }

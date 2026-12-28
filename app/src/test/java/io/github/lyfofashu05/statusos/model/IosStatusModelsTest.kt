@@ -129,6 +129,7 @@ class IosStatusModelsTest {
 
         assertNull(IosStatusRules.resolveVisibleRatLabel(wifiOn))
         assertEquals("5G", IosStatusRules.resolveVisibleRatLabel(cellularOnly))
+        assertNull(IosStatusRules.resolveVisibleRatLabel(cellularOnly.copy(mobileDataEnabled = false)))
         assertNull(IosStatusRules.resolveVisibleRatLabel(airplaneOn))
     }
 
