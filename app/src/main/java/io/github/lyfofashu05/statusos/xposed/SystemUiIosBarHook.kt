@@ -400,23 +400,31 @@ object SystemUiIosBarHook {
                 ?: runCatching { XposedHelpers.callMethod(child, "getSlot") as? String }.getOrNull()
                 ?: ""
             ).lowercase()
-        val clsName = child.javaClass.name.lowercase()
-        val key = "$slot|$clsName"
-
-        // Never hide stock vibrate/silent, bluetooth, headset, hotspot, rotate, alarm, or DND.
-        if (slot in STOCK_KEEP_SLOTS || STOCK_KEEP_KEYWORDS.any { slot.contains(it) }) return false
-
-        // Always hide stock network icons replaced by IosNetworkClusterView.
-        if (slot in STOCK_NETWORK_SLOTS ||
-            clsName.contains("statusbarmobileview") ||
-            clsName.contains("statusbarwifiview")
-        ) {
-            return true
+        val idName = if (child.id != View.NO_ID) {
+            runCatching { child.resources.getResourceEntryName(child.id) }.getOrNull()?.lowercase().orEmpty()
+        } else {
+            ""
         }
-        // Hide stock VoLTE/VoNR/HD only when our custom VoLTE/VoNR badge is enabled.
+        val clsName = child.javaClass.name.lowercase()
+        val key = "$slot|$idName|$clsName"
+
+        // Never hide stock vibrate/silent, bluetooth, headset, hotspot/wifi_ap, rotate, alarm, or DND.
+        if (slot in STOCK_KEEP_SLOTS ||
+            STOCK_KEEP_KEYWORDS.any { slot.contains(it) || idName.contains(it) } ||
+            slot.contains("wifi_ap") || slot.contains("tether") || idName.contains("hotspot")
+        ) {
+            return false
+        }
+
+        val isWifiCalling = slot.contains("vowifi") || slot.contains("wifi_calling") ||
+            idName.contains("vowifi") || clsName.contains("wificalling")
+
+        // Hide stock VoLTE/VoNR/HD/VoWiFi only when our custom VoLTE/VoNR badge is enabled.
         if (config.isShowVolteVonr() && (
-                slot.contains("volte") || slot.contains("vonr") || slot.contains("vowifi") ||
+                isWifiCalling ||
+                    slot.contains("volte") || slot.contains("vonr") ||
                     slot.contains("hd_call") || slot == "hd" || slot.contains("ims_reg") ||
+                    idName.contains("volte") || idName.contains("vonr") ||
                     key.contains("volte") || key.contains("vonr")
                 )
         ) {
@@ -425,13 +433,32 @@ object SystemUiIosBarHook {
         // Hide stock network speed only when our custom speed indicator is enabled.
         if (config.isShowNetworkSpeed() && (
                 slot.contains("speed") || slot.contains("traffic") ||
+                    idName.contains("speed") || idName.contains("traffic") ||
                     clsName.contains("netspeed") || clsName.contains("networkspeed")
                 )
         ) {
             return true
         }
-        // Hide stock airplane only because IosNetworkClusterView draws the iOS airplane glyph.
-        if (slot == "airplane") return true
+
+        // Always hide stock network / signal / Wi-Fi / airplane icons replaced by IosNetworkClusterView.
+        if (isWifiCalling) return false
+        if (slot in STOCK_NETWORK_SLOTS ||
+            slot == "airplane" ||
+            slot.contains("mobile") || slot.contains("signal") || slot.contains("no_sim") ||
+            slot.contains("cellular") || slot.contains("data_conn") || slot.contains("network_type") ||
+            slot.contains("dual_sim") || slot.contains("sim1") || slot.contains("sim2") ||
+            slot.contains("sim_") || slot.contains("roam") || slot.contains("wifi") ||
+            idName.contains("mobile") || idName.contains("signal_cluster") || idName.contains("no_sim") ||
+            idName.contains("wifi_combo") || idName.contains("wifi_signal") || idName.contains("airplane") ||
+            clsName.contains("statusbarmobile") || clsName.contains("statusbarwifi") ||
+            clsName.contains("vivomobile") || clsName.contains("vivowifi") ||
+            clsName.contains("mobileicon") || clsName.contains("mobileview") ||
+            clsName.contains("wifiicon") || clsName.contains("wifiview") ||
+            clsName.contains("signalview") || clsName.contains("signalicon") ||
+            clsName.contains("modernstatusbar")
+        ) {
+            return true
+        }
         return false
     }
 
@@ -463,6 +490,40 @@ object SystemUiIosBarHook {
         child.alpha = 1f
     }
 
+    private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
+        val res = container.resources
+        val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
+
+        if (!config.isEnabled()) {
+            container.alpha = 1f
+            for (i in 0 until container.childCount) {
+                val child = container.getChildAt(i)
+                if (hiddenStockIcons.remove(child) != null) {
+                    restoreIconChild(child, stateTagId)
+                }
+            }
+        } else if (isSplitQsIconContainer(container)) {
+            container.alpha = 0f
+            for (i in 0 until container.childCount) {
+                val child = container.getChildAt(i)
+                hiddenStockIcons[child] = true
+                hideIconChild(child, stateTagId)
+            }
+        } else {
+            // Keep all non-replaced stock icons (BT, headset, hotspot, rotate, vibrate, silent, alarm, etc.).
+            container.alpha = 1f
+            for (i in 0 until container.childCount) {
+                val child = container.getChildAt(i)
+                if (shouldHideStockSlot(child, config)) {
+                    hiddenStockIcons[child] = true
+                    hideIconChild(child, stateTagId)
+                } else if (hiddenStockIcons.remove(child) != null) {
+                    restoreIconChild(child, stateTagId)
+                }
+            }
+        }
+    }
+
     private fun hookStatusIconContainer(classLoader: ClassLoader, config: HookConfig) {
         runCatching {
             val blockableCls = XposedHelpers.findClass(CLS_BLOCKABLE_LINEAR_LAYOUT, classLoader)
@@ -486,38 +547,8 @@ object SystemUiIosBarHook {
                     val container = param.thisObject as? ViewGroup ?: return
                     if (!isTargetStatusIconContainer(container, config)) return
 
-                    val res = container.resources
-                    val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
-
-                    if (!config.isEnabled()) {
-                        container.alpha = 1f
-                        for (i in 0 until container.childCount) {
-                            val child = container.getChildAt(i)
-                            if (hiddenStockIcons.remove(child) != null) {
-                                restoreIconChild(child, stateTagId)
-                            }
-                        }
-                    } else if (isSplitQsIconContainer(container)) {
-                        container.alpha = 0f
-                        for (i in 0 until container.childCount) {
-                            val child = container.getChildAt(i)
-                            hiddenStockIcons[child] = true
-                            hideIconChild(child, stateTagId)
-                        }
-                        return
-                    } else {
-                        // Keep all non-replaced stock icons (BT, headset, hotspot, rotate, vibrate, silent, alarm, etc.).
-                        container.alpha = 1f
-                        for (i in 0 until container.childCount) {
-                            val child = container.getChildAt(i)
-                            if (shouldHideStockSlot(child, config)) {
-                                hiddenStockIcons[child] = true
-                                hideIconChild(child, stateTagId)
-                            } else if (hiddenStockIcons.remove(child) != null) {
-                                restoreIconChild(child, stateTagId)
-                            }
-                        }
-                    }
+                    applyStockIconVisibility(container, config)
+                    if (config.isEnabled() && isSplitQsIconContainer(container)) return
 
                     val cluster = synchronized(containerToCluster) { containerToCluster[container]?.get() } ?: return
                     var p = cluster.parent
@@ -535,11 +566,7 @@ object SystemUiIosBarHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val container = param.thisObject as? ViewGroup ?: return
                     if (!isTargetStatusIconContainer(container, config)) return
-                    if (config.isEnabled() && isSplitQsIconContainer(container)) {
-                        container.alpha = 0f
-                    } else {
-                        container.alpha = 1f
-                    }
+                    applyStockIconVisibility(container, config)
                 }
             })
         }.onFailure { XposedBridge.log("StatusOS: StatusIconContainer hook failed: $it") }
@@ -942,14 +969,39 @@ object SystemUiIosBarHook {
                     synchronized(containerToCluster) {
                         containerToCluster[statusIcons] = WeakReference(cluster)
                     }
-                    statusIcons.alpha = 1f
+                    if (statusIcons is ViewGroup) {
+                        applyStockIconVisibility(statusIcons, config)
+                    } else {
+                        statusIcons.alpha = 1f
+                    }
                     statusIcons.requestLayout()
+                }
+                val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", pkg)
+                for (i in 0 until systemIcons.childCount) {
+                    val sib = systemIcons.getChildAt(i)
+                    if (sib === statusIcons || sib === batteryView || sib === cluster) continue
+                    if (shouldHideStockSlot(sib, config)) {
+                        hiddenStockIcons[sib] = true
+                        hideIconChild(sib, stateTagId)
+                    } else if (hiddenStockIcons.remove(sib) != null) {
+                        restoreIconChild(sib, stateTagId)
+                    }
                 }
             } else {
                 cluster?.visibility = View.GONE
                 cluster?.translationX = 0f
                 batteryView.translationX = 0f
                 statusIcons?.alpha = 1f
+                if (statusIcons is ViewGroup) {
+                    applyStockIconVisibility(statusIcons, config)
+                }
+                val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", pkg)
+                for (i in 0 until systemIcons.childCount) {
+                    val sib = systemIcons.getChildAt(i)
+                    if (hiddenStockIcons.remove(sib) != null) {
+                        restoreIconChild(sib, stateTagId)
+                    }
+                }
             }
         }
 
@@ -1244,18 +1296,20 @@ object SystemUiIosBarHook {
     private fun hookNotificationIconContainer(classLoader: ClassLoader, config: HookConfig) {
         runCatching {
             val cls = XposedHelpers.findClass(CLS_NOTIFICATION_ICON_CONTAINER, classLoader)
-            // 按方法实际声明的类挂接，通知图标容器没有重写 View.setVisibility。
-            val hideHook = object : XC_MethodHook() {
+            // Hook the declaring class because NotificationIconContainer doesn't override setVisibility.
+            val syncHook = object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    if (!config.isEnabled() || !config.isHideNotificationIcons()) return
                     val view = param.thisObject as? View ?: return
-                    if (isInsidePhoneStatusBar(view) && view.visibility != View.GONE) {
-                        view.visibility = View.GONE
+                    if (!isInsidePhoneStatusBar(view)) return
+                    if (config.isEnabled() && config.isHideNotificationIcons()) {
+                        if (view.visibility != View.GONE) view.visibility = View.GONE
+                    } else if (view.visibility == View.GONE) {
+                        view.visibility = View.VISIBLE
                     }
                 }
             }
-            XposedBridge.hookAllMethods(cls, "updateState", hideHook)
-            XposedBridge.hookAllMethods(cls, "onLayout", hideHook)
+            XposedBridge.hookAllMethods(cls, "updateState", syncHook)
+            XposedBridge.hookAllMethods(cls, "onLayout", syncHook)
         }.onFailure { XposedBridge.log("StatusOS: NotificationIconContainer hook failed: $it") }
     }
 

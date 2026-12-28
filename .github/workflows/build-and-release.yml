@@ -164,11 +164,10 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Rebranded to StatusOS**: Renamed app to \`StatusOS\`, package to \`io.github.lyfofashu05.statusos\`, and repository to \`lyfofashu05/StatusOS\`.
-          - **New minimal app icon**: Monochrome dark squircle with status bar signal bars and capsule battery glyph.
-          - **Stock silent & vibrate icons fixed**: Removed the \`Hide all other system icons\` toggle completely so stale preferences can never hide system icons. Preserved \`start_side_notif_and_chip_container\`, non-notification children of \`notification_icon_area\`, and lockscreen \`vivo_keyguard_left_status_icons\` so stock silent/vibrate icons stay visible right next to the clock.
-          - **Smooth Control Center slide-down morph**: Fixed a bug where \`StatusIconContainer\` forced \`alpha = 1\` on portrait split QS containers while pulling down, suppressing stock QS icon flash/distortion and holding header \`alpha = 0\` until horizontal alignment snaps into place.
-          - **Uniform font + one-tap \`sfpro.ttf\` importer**: Applied \`StatusBarFont\` consistently across the status bar, clock, carrier, battery, control center, and module UI, with a one-tap **Import sfpro.ttf** row in Status Bar Details (OFL-1.1 \`InterVariable.ttf\` remains bundled as fallback).
+          - **Hide Vivo stock grey network bar**: Expanded slot, class name, and resource ID matching for Vivo OriginOS mobile/signal/Wi-Fi views inside both \`StatusIconContainer\` and \`system_icons\`, re-enforced on \`onLayout\`, while continuing to protect \`silent\`, \`vibrate\`, \`hotspot\`, \`bluetooth\`, \`headset\`, \`rotate\`, \`alarm\`, and \`dnd\`.
+          - **Uniform gap between speed, VoLTE/VoNR, signal, and 4G/5G**: Removed the forced \`21 dp\` minimum box width on network speed so tight ink spacing matches across every item in the cluster (~5.0 dp).
+          - **Matching font proportions for VoLTE & 4G/5G**: Removed horizontal condensation (\`textScaleX = 0.88\`) and extra letter-spacing on RAT labels and unified all network cluster text paints to \`StatusBarFont\` weight 700 with tabular numerals.
+          - **Show notification & left-side silent/vibrate icons by default**: Changed \`DEFAULT_HIDE_NOTIFICATION_ICONS\` to \`false\` and ensured \`NotificationIconContainer\` restores visibility live when the toggle is off.
 
           ### Assets
           EOF

@@ -54,7 +54,7 @@ object IosBarConfig {
     const val KEY_CLOCK_SIZE_DP_X10 = "clock_size_dp_x10"
 
     const val DEFAULT_ENABLED = true
-    const val DEFAULT_HIDE_NOTIFICATION_ICONS = true
+    const val DEFAULT_HIDE_NOTIFICATION_ICONS = false
     const val DEFAULT_IOS_CLOCK_LAYOUT = true
     const val DEFAULT_DUAL_SIM_STACKED = true
     const val DEFAULT_IOS_BATTERY_CAPSULE = true

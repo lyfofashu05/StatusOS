@@ -50,9 +50,17 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     }
 
     private val speedUnitPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = StatusBarFont.get(context, 600)
+        typeface = StatusBarFont.get(context, 700)
         fontFeatureSettings = "tnum"
         textAlign = Paint.Align.CENTER
+    }
+
+    private fun syncTypefaces() {
+        val tf = StatusBarFont.get(context, 700)
+        if (ratPaint.typeface !== tf) ratPaint.typeface = tf
+        if (badgePaint.typeface !== tf) badgePaint.typeface = tf
+        if (speedValuePaint.typeface !== tf) speedValuePaint.typeface = tf
+        if (speedUnitPaint.typeface !== tf) speedUnitPaint.typeface = tf
     }
 
     private val barRect = RectF()
@@ -86,6 +94,7 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         volteVonrEnabled: Boolean = showVolteVonr,
         networkSpeedEnabled: Boolean = showNetworkSpeed
     ) {
+        syncTypefaces()
         val changedLayout =
             scale != scaleFactor ||
                 dualSimStacked != dualSimStackedEnabled ||
@@ -143,11 +152,7 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         speedUnitPaint.textSize = SPEED_UNIT_DP * u
         speedValuePaint.getTextBounds(pair.first, 0, pair.first.length, speedTopBounds)
         speedUnitPaint.getTextBounds(pair.second, 0, pair.second.length, speedBottomBounds)
-        return maxOf(
-            speedValuePaint.measureText(pair.first),
-            speedUnitPaint.measureText(pair.second),
-            21.0f * u
-        )
+        return maxOf(speedTopBounds.width(), speedBottomBounds.width()).toFloat()
     }
 
     /**
@@ -519,24 +524,24 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     }
 
     private companion object {
-        const val RAT_TEXT_DP = 13.4f
+        const val RAT_TEXT_DP = 13.0f
         const val RAT_SUFFIX_SCALE = 0.72f
         const val RAT_DOUBLE_PLUS_SCALE = 0.60f
         const val RAT_SUFFIX_GAP_DP = 0.65f
         const val RAT_PLUS_GAP_DP = 0.35f
         const val RAT_PLUS_RISE_DP = 1.6f
         const val RAT_BASELINE_SHIFT_DP = 0.55f
-        const val RAT_MAIN_SCALE_X = 0.88f
-        const val RAT_MAIN_LETTER_SPACING = 0.04f
+        const val RAT_MAIN_SCALE_X = 1.0f
+        const val RAT_MAIN_LETTER_SPACING = 0.0f
         const val VOICE_TOP_DP = 7.2f
         const val VOICE_BOTTOM_DP = 7.0f
         const val SPEED_VALUE_DP = 7.8f
         const val SPEED_UNIT_DP = 6.2f
         const val STACK_GAP_DP = 1.15f
-        const val GAP_EXTRA_DP = 5.5f
-        const val GAP_ICON_DP = 6.57f
-        const val GAP_SIGNAL_TO_RAT_DP = 5.87f
-        const val GAP_RAT_TO_BATTERY_DP = 5.45f
+        const val GAP_EXTRA_DP = 5.0f
+        const val GAP_ICON_DP = 5.8f
+        const val GAP_SIGNAL_TO_RAT_DP = 5.0f
+        const val GAP_RAT_TO_BATTERY_DP = 5.2f
         val DUAL_TOP_BAR_HEIGHTS = floatArrayOf(37.9f, 46.1f, 52.9f, 64.3f)
         val SINGLE_BAR_HEIGHTS = floatArrayOf(46.4f, 60.7f, 75.0f, 92.9f)
     }
