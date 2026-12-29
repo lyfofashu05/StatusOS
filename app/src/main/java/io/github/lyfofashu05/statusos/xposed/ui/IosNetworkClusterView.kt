@@ -25,20 +25,8 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     private var showVolteVonr: Boolean = true
     private var showNetworkSpeed: Boolean = true
     private var maxAllowedWidthPx: Int = Int.MAX_VALUE
-    private var stockIconsWidthPx: Float = 0f
     private var lastMeasuredWidth: Int = -1
     var onLayoutBoundsChanged: (() -> Unit)? = null
-    var lastStockSlotRightInCluster: Float = -1f
-        private set
-
-    fun updateStockIconsWidthPx(widthPx: Float) {
-        val clamped = widthPx.coerceAtLeast(0f)
-        if (kotlin.math.abs(stockIconsWidthPx - clamped) >= 0.5f) {
-            stockIconsWidthPx = clamped
-            requestLayout()
-            invalidate()
-        }
-    }
 
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -209,12 +197,6 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
                 drawn += need
             }
         }
-        if (stockIconsWidthPx > 0f) {
-            val need = (if (drawn > 0f) GAP_EXTRA_DP * u else 0f) + stockIconsWidthPx
-            if (drawn + need <= contentBudget + 1f) {
-                drawn += need
-            }
-        }
         val speedW = speedWidthPx(u, activeSpeedPair())
         if (speedW > 0f) {
             val need = (if (drawn > 0f) GAP_EXTRA_DP * u else 0f) + speedW
@@ -290,9 +272,6 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         val voiceW = voiceBadgeWidthPx(u, activeVoiceService())
         if (voiceW > 0f) {
             content += (if (content > 0f) GAP_EXTRA_DP * u else 0f) + voiceW
-        }
-        if (stockIconsWidthPx > 0f) {
-            content += (if (content > 0f) GAP_EXTRA_DP * u else 0f) + stockIconsWidthPx
         }
         val speedW = speedWidthPx(u, activeSpeedPair())
         if (speedW > 0f) {
@@ -412,22 +391,6 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
                 cursorRight = voiceLeft
                 usedWidth += gap + voiceW
             }
-        }
-
-        // Reserved slot for visible stock icons (BT, headset, hotspot, rotate, alarm, etc.)
-        // placed cleanly between VoLTE/VoNR/VoWiFi and network speed.
-        if (stockIconsWidthPx > 0f) {
-            val gap = if (usedWidth > 0f) GAP_EXTRA_DP * u else 0f
-            if (usedWidth + gap + stockIconsWidthPx <= contentBudget + 1f) {
-                cursorRight -= gap
-                lastStockSlotRightInCluster = cursorRight
-                cursorRight -= stockIconsWidthPx
-                usedWidth += gap + stockIconsWidthPx
-            } else {
-                lastStockSlotRightInCluster = -1f
-            }
-        } else {
-            lastStockSlotRightInCluster = -1f
         }
 
         // Optional compact 2-line network speed indicator at the far left of the cluster.
@@ -584,9 +547,9 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         const val SPEED_UNIT_DP = 6.2f
         const val STACK_GAP_DP = 1.15f
         const val GAP_EXTRA_DP = 5.0f
-        const val GAP_ICON_DP = 5.8f
+        const val GAP_ICON_DP = 5.0f
         const val GAP_SIGNAL_TO_RAT_DP = 5.0f
-        const val GAP_RAT_TO_BATTERY_DP = 5.2f
+        const val GAP_RAT_TO_BATTERY_DP = 5.0f
         val DUAL_TOP_BAR_HEIGHTS = floatArrayOf(37.9f, 46.1f, 52.9f, 64.3f)
         val SINGLE_BAR_HEIGHTS = floatArrayOf(46.4f, 60.7f, 75.0f, 92.9f)
     }

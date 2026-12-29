@@ -164,8 +164,8 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Portrait stock icons visible (BT/headset/hotspot/etc.)**: \`repackVisibleStockIcons\` now checks \`mIcon.visible\` instead of collapsed \`visibility/alpha\`, forces \`STATE_ICON\` + \`VISIBLE\` + \`alpha=1f\`, disables parent clipping, and places active stock icons right between network speed and \`VoLTE\`/\`VoNR\`/\`VoWiFi\` in portrait just like landscape.
-          - **Removed corners logic & toggle**: Dropped the Unified Corners toggle from the settings app and removed \`CornerHook\` / \`SystemSurfaceHook\` startup calls.
+          - **Restored clean stock icon layout & alignment**: Removed the custom middle-slot hole inside \`IosNetworkClusterView\` and manual per-icon \`translationX\` overrides so stock \`StatusIconContainer\` manages all non-replaced system icons (BT, headset, hotspot, rotate, alarm, etc.) with pure stock logic.
+          - **Uniform \`5.0 dp\` spacing everywhere**: Unified all gaps across \`statusIcons ↔ network speed ↔ VoLTE/VoNR/VoWiFi ↔ signal bars ↔ RAT/Wi-Fi ↔ battery\` to an exact \`5.0 dp\`.
 
           ### Assets
           EOF
