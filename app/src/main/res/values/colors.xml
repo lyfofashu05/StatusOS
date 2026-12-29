@@ -1,10 +1,13 @@
 <resources>
-    <color name="page">#F2F2F7</color>
-    <color name="group">#FFFFFF</color>
-    <color name="label">#151519</color>
-    <color name="secondary">#626269</color>
-    <color name="separator">#273C3C43</color>
-    <color name="accent">#0867D4</color>
-    <color name="positive">#168045</color>
-    <color name="switch_off">#E2E2E7</color>
+    <color name="page">#EEF2F9</color>
+    <color name="group">#B8FFFFFF</color>
+    <color name="glass_pill">#C2FFFFFF</color>
+    <color name="glass_stroke">#D8FFFFFF</color>
+    <color name="label">#121318</color>
+    <color name="secondary">#5B5F6B</color>
+    <color name="separator">#203C3C43</color>
+    <color name="accent">#007AFF</color>
+    <color name="accent_end">#3B82F6</color>
+    <color name="positive">#24B14F</color>
+    <color name="switch_off">#D7DBE4</color>
 </resources>

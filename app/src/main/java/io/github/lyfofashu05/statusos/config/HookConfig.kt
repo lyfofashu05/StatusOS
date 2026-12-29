@@ -45,9 +45,9 @@ class HookConfig {
     fun surfaceOptions(): SurfaceOptions {
         val current = checkNotNull(refreshIfNeeded()) { "Unable to read StatusOS shared preferences" }
         return SurfaceOptions(
-            current.getBoolean(IosBarConfig.KEY_IOS_VOLUME, IosBarConfig.DEFAULT_IOS_VOLUME),
-            current.getBoolean(IosBarConfig.KEY_UNIFIED_CORNERS, IosBarConfig.DEFAULT_UNIFIED_CORNERS),
-            current.getBoolean(IosBarConfig.KEY_IOS_CONTROL_CENTER, IosBarConfig.DEFAULT_IOS_CONTROL_CENTER)
+            iosVolume = false,
+            unifiedCorners = current.getBoolean(IosBarConfig.KEY_UNIFIED_CORNERS, IosBarConfig.DEFAULT_UNIFIED_CORNERS),
+            iosControlCenter = false
         )
     }
 

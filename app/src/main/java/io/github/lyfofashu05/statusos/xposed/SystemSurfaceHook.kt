@@ -8,9 +8,7 @@ import de.robv.android.xposed.XposedHelpers
 import io.github.lyfofashu05.statusos.BuildConfig
 import io.github.lyfofashu05.statusos.config.SurfaceOptions
 import io.github.lyfofashu05.statusos.model.DisplayCorners
-import io.github.lyfofashu05.statusos.xposed.surface.ControlCenterHook
 import io.github.lyfofashu05.statusos.xposed.surface.CornerHook
-import io.github.lyfofashu05.statusos.xposed.surface.VolumeHook
 import io.github.lyfofashu05.statusos.xposed.surface.installPart
 import java.util.WeakHashMap
 
@@ -88,10 +86,6 @@ internal object SystemSurfaceHook {
                 if (options.unifiedCorners && context != null) installPart("Control Center & Volume corners") {
                     CornerHook.installPlugin(plugin, DisplayCorners.read(context))
                 }
-                if (options.iosControlCenter) installPart("Split Control Center") {
-                    ControlCenterHook(plugin, options.unifiedCorners).install()
-                }
-                if (options.iosVolume) installPart("Volume Panel") { VolumeHook(plugin).install() }
             }
         }
         val methods = listOf("createClassLoader", "createPlugin", "createPluginContext", "loadPlugin", "getPluginClassLoader")

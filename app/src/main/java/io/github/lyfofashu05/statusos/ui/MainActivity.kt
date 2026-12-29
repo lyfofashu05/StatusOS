@@ -1,10 +1,18 @@
 package io.github.lyfofashu05.statusos.ui
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.Log
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
@@ -24,6 +32,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PrefsStore
+    private var pulseAnimator: ObjectAnimator? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +45,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding = ActivityMainBinding.inflate(layoutInflater)
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.scrollView) { view, insets ->
             val edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
             insets
@@ -46,17 +55,41 @@ class MainActivity : AppCompatActivity() {
         prefs = PrefsStore(this)
         renderStatus()
         bindControls()
+        playEntranceAnimations()
+    }
+
+    override fun onDestroy() {
+        pulseAnimator?.cancel()
+        pulseAnimator = null
+        super.onDestroy()
     }
 
     private fun renderStatus() {
         val active = ModuleStatus.isModuleActive()
         val version = ModuleStatus.getActiveVersion().ifBlank { BuildConfig.VERSION_NAME }
-        binding.tvStatusTitle.text = if (active) "Framework active · v$version" else "Module not enabled · v$version"
+        binding.tvStatusTitle.text = if (active) "Active · v$version" else "Inactive · v$version"
         binding.tvStatusTitle.setTextColor(getColor(if (active) R.color.positive else R.color.secondary))
+        (binding.statusDot.background?.mutate() as? GradientDrawable)?.setColor(
+            getColor(if (active) R.color.positive else R.color.secondary)
+        )
         binding.tvStatusSub.text = when {
-            !active -> "Enable this module in Vector or LSPosed and select System UI, Launcher, and Settings."
+            !active -> "Enable StatusOS in Vector or LSPosed and select System UI, Launcher, and Settings."
             !prefs.isWorldReadableActive -> "Unable to share preferences. Please check the module scope."
-            else -> "Recommended scope: System UI, Launcher, and Settings"
+            else -> "Scope: System UI · Launcher · Settings"
+        }
+        if (active) {
+            pulseAnimator?.cancel()
+            pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
+                binding.statusDot,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.38f, 1f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.38f, 1f),
+                PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.55f, 1f)
+            ).apply {
+                duration = 2000L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = DecelerateInterpolator()
+                start()
+            }
         }
     }
 
@@ -68,7 +101,7 @@ class MainActivity : AppCompatActivity() {
             corners == null -> getString(R.string.corners_unavailable)
             else -> getString(R.string.settings_description, corners.panel, corners.panel / corners.density)
         }
-        // Keep each group's background independent so disabling restores stock resource corners.
+        // Keep each glass group's background independent so disabling restores resource corners.
         for (group in listOf(binding.appearanceGroup, binding.brightnessGroup, binding.barDetails)) {
             group.background = checkNotNull(AppCompatResources.getDrawable(this, R.drawable.group)).mutate().also {
                 if (corners != null) (it as GradientDrawable).cornerRadius = corners.card.toFloat()
@@ -78,32 +111,83 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateDetails(enabled: Boolean) {
         binding.barDetails.children.forEach { it.isEnabled = enabled }
-        binding.barDetails.alpha = if (enabled) 1f else .5f
+        binding.barDetails.animate()
+            .alpha(if (enabled) 1f else 0.52f)
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
+    private fun bounceFeedback(view: View) {
+        view.animate().cancel()
+        view.animate()
+            .scaleX(0.985f)
+            .scaleY(0.985f)
+            .setDuration(90L)
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(240L)
+                    .setInterpolator(OvershootInterpolator(1.8f))
+                    .start()
+            }
+            .start()
+    }
+
+    private fun playEntranceAnimations() {
+        val items = listOf(
+            binding.tvAppTitle,
+            binding.statusPill,
+            binding.tvStatusSub,
+            binding.hdrAppearance,
+            binding.appearanceGroup,
+            binding.cornerSummary,
+            binding.hdrBrightness,
+            binding.brightnessGroup,
+            binding.noteBrightness,
+            binding.hdrDetails,
+            binding.barDetails,
+            binding.btnRestartSystemUi,
+            binding.noteRestart
+        )
+        val offsetPx = 22f * resources.displayMetrics.density
+        items.forEachIndexed { i, view ->
+            view.alpha = 0f
+            view.translationY = offsetPx
+            view.scaleX = 0.97f
+            view.scaleY = 0.97f
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay(i * 28L)
+                .setDuration(420L)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     private fun bindControls() {
         binding.swEnabled.isChecked = prefs.isEnabled
         updateDetails(prefs.isEnabled)
-        binding.swControlCenter.isChecked = prefs.iosControlCenter
         binding.swVideoBrightness.isChecked = prefs.videoBrightness
-        binding.swVolume.isChecked = prefs.iosVolume
         binding.swCorners.isChecked = prefs.unifiedCorners
         renderCorners(prefs.unifiedCorners)
+
         val notifyRestartNeeded = {
             Toast.makeText(this, "Restart System UI to apply", Toast.LENGTH_SHORT).show()
         }
-        binding.swControlCenter.setOnCheckedChangeListener { _, v ->
-            prefs.iosControlCenter = v
-            notifyRestartNeeded()
+        binding.swVideoBrightness.setOnCheckedChangeListener { v, checked ->
+            prefs.videoBrightness = checked
+            bounceFeedback(v)
         }
-        binding.swVideoBrightness.setOnCheckedChangeListener { _, v -> prefs.videoBrightness = v }
-        binding.swVolume.setOnCheckedChangeListener { _, v ->
-            prefs.iosVolume = v
-            notifyRestartNeeded()
-        }
-        binding.swCorners.setOnCheckedChangeListener { _, v ->
-            prefs.unifiedCorners = v
-            renderCorners(v)
+        binding.swCorners.setOnCheckedChangeListener { v, checked ->
+            prefs.unifiedCorners = checked
+            renderCorners(checked)
+            bounceFeedback(v)
             notifyRestartNeeded()
         }
         binding.swHideNotifs.isChecked = prefs.isHideNotificationIcons
@@ -117,15 +201,46 @@ class MainActivity : AppCompatActivity() {
 
         val notify = { sendBroadcast(Intent(IosBarConfig.ACTION_RELOAD_CONFIG).setPackage(IosBarConfig.SYSTEMUI_PACKAGE)) }
 
-        binding.swEnabled.setOnCheckedChangeListener { _, v -> prefs.isEnabled = v; updateDetails(v); notify() }
-        binding.swHideNotifs.setOnCheckedChangeListener { _, v -> prefs.isHideNotificationIcons = v; notify() }
-        binding.swClockCenter.setOnCheckedChangeListener { _, v -> prefs.isIosClockLayout = v; notify() }
-        binding.swDualSimStacked.setOnCheckedChangeListener { _, v -> prefs.isDualSimStacked = v; notify() }
-        binding.swBatteryCapsule.setOnCheckedChangeListener { _, v -> prefs.isIosBatteryCapsule = v; notify() }
-        binding.swSyncKeyguard.setOnCheckedChangeListener { _, v -> prefs.isSyncKeyguard = v; notify() }
-        binding.swShowAccessories.setOnCheckedChangeListener { _, v -> prefs.isShowStatusAccessories = v; notify() }
-        binding.swVolteVonr.setOnCheckedChangeListener { _, v -> prefs.isShowVolteVonr = v; notify() }
-        binding.swNetworkSpeed.setOnCheckedChangeListener { _, v -> prefs.isShowNetworkSpeed = v; notify() }
+        binding.swEnabled.setOnCheckedChangeListener { v, checked ->
+            prefs.isEnabled = checked; updateDetails(checked); bounceFeedback(v); notify()
+        }
+        binding.swHideNotifs.setOnCheckedChangeListener { v, checked ->
+            prefs.isHideNotificationIcons = checked; bounceFeedback(v); notify()
+        }
+        binding.swClockCenter.setOnCheckedChangeListener { v, checked ->
+            prefs.isIosClockLayout = checked; bounceFeedback(v); notify()
+        }
+        binding.swDualSimStacked.setOnCheckedChangeListener { v, checked ->
+            prefs.isDualSimStacked = checked; bounceFeedback(v); notify()
+        }
+        binding.swBatteryCapsule.setOnCheckedChangeListener { v, checked ->
+            prefs.isIosBatteryCapsule = checked; bounceFeedback(v); notify()
+        }
+        binding.swSyncKeyguard.setOnCheckedChangeListener { v, checked ->
+            prefs.isSyncKeyguard = checked; bounceFeedback(v); notify()
+        }
+        binding.swShowAccessories.setOnCheckedChangeListener { v, checked ->
+            prefs.isShowStatusAccessories = checked; bounceFeedback(v); notify()
+        }
+        binding.swVolteVonr.setOnCheckedChangeListener { v, checked ->
+            prefs.isShowVolteVonr = checked; bounceFeedback(v); notify()
+        }
+        binding.swNetworkSpeed.setOnCheckedChangeListener { v, checked ->
+            prefs.isShowNetworkSpeed = checked; bounceFeedback(v); notify()
+        }
+
+        binding.btnRestartSystemUi.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.955f).scaleY(0.955f).setDuration(90L).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(260L)
+                        .setInterpolator(OvershootInterpolator(2.0f)).start()
+                }
+            }
+            false
+        }
 
         binding.btnRestartSystemUi.setOnClickListener {
             Thread {
