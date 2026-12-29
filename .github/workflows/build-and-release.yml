@@ -164,8 +164,9 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Exact carrier text**: Uses live \`SubscriptionInfo.carrierName\` (e.g., \`JIO 4G — Jio\`, matching Settings) and raw \`ServiceState.mOperatorAlphaLongRaw\` instead of letting \`onServiceStateChanged\` overwrite it with the short \`simOperatorName\` (\`Jio\`).
-          - **Hardened Volume Panel plugin hook**: Switched \`PluginFactory.createClassLoader\` hook to \`hookAllMethods\` with diagnostic logging and added a short restart reminder when toggling Volume Panel, Control Center, or Unified Corners.
+          - **Accurate 5G SA \`VoNR\` vs NSA \`VoLTE\`**: Reads \`ServiceState.getRilVoiceRadioTechnology\`, \`getRilDataRadioTechnology\`, and \`NrVopsSupportInfo.mVopsSupport\` so true 5G SA (\`NR_SA=20\`) shows \`VoNR\`, 5G NSA/4G shows \`VoLTE\`, and 3G/WCDMA hides both.
+          - **Dual SIM stacked in expanded QS**: Keeps both SIM 1 and SIM 2 stacked vertically one below the other (even when Wi-Fi is connected, with a compact Wi-Fi row above).
+          - **Volume Panel plugin hook hardening**: Hooks both \`createClassLoader\` and \`createPlugin\` on \`PluginInstance\$PluginFactory\` and logs directly to \`logcat\` (\`StatusOS\`) for live diagnostics on OriginOS 6 / Android 16.
 
           ### Assets
           EOF

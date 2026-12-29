@@ -666,14 +666,20 @@ object IosStatusStateMonitor {
                                         )
                                     }
                                 }
+                                val voiceTech = readRilVoiceRadioTech(serviceState)
+                                val dataTech = readRilDataRadioTech(serviceState).takeIf { it > 0 } ?: cur.networkType
+                                val nrVops = readNrVopsSupported(serviceState)
                                 val rat = IosStatusRules.formatTelephonyRat(
-                                    cur.networkType,
+                                    dataTech,
                                     simOverrideTypeMap[subId] ?: 0,
                                     ca,
                                     bwCount
                                 )
                                 simMap[subId] = cur.copy(
                                     inService = inSvc,
+                                    networkType = dataTech,
+                                    voiceNetworkType = voiceTech,
+                                    nrVopsSupported = nrVops,
                                     carrierName = refreshedCarrier,
                                     carrierAggregation = ca,
                                     bandwidthCount = bwCount,
@@ -892,13 +898,46 @@ object IosStatusStateMonitor {
         }.getOrDefault(0)
     }
 
+    private fun readRilVoiceRadioTech(serviceState: ServiceState?): Int {
+        if (serviceState == null) return 0
+        return runCatching {
+            XposedHelpers.callMethod(serviceState, "getRilVoiceRadioTechnology") as? Int
+        }.getOrNull() ?: 0
+    }
+
+    private fun readRilDataRadioTech(serviceState: ServiceState?): Int {
+        if (serviceState == null) return 0
+        return runCatching {
+            XposedHelpers.callMethod(serviceState, "getRilDataRadioTechnology") as? Int
+        }.getOrNull() ?: 0
+    }
+
+    private fun readNrVopsSupported(serviceState: ServiceState?): Boolean {
+        if (serviceState == null) return false
+        return runCatching {
+            val regs = XposedHelpers.callMethod(serviceState, "getNetworkRegistrationInfoList") as? List<*> ?: return@runCatching false
+            for (reg in regs) {
+                val dataInfo = runCatching { XposedHelpers.callMethod(reg, "getDataSpecificInfo") }.getOrNull() ?: continue
+                val vopsInfo = runCatching { XposedHelpers.callMethod(dataInfo, "getVopsSupportInfo") }.getOrNull() ?: continue
+                if (vopsInfo.javaClass.name.contains("NrVopsSupportInfo")) {
+                    val vops = runCatching { XposedHelpers.callMethod(vopsInfo, "getVopsSupport") as? Int }.getOrNull()
+                        ?: runCatching { XposedHelpers.getIntField(vopsInfo, "mVopsSupport") }.getOrNull()
+                    if (vops == 1 || vops == 2) return@runCatching true
+                }
+            }
+            false
+        }.getOrDefault(false)
+    }
+
     private fun resolveEffectiveVoiceService(sim: SimSignalState, wfcMode: WifiCallingMode): VoiceServiceType {
         val snap = imsRegMap[sim.subId]
         return IosStatusRules.resolveVoiceService(
             imsTransportType = snap?.transportType,
             imsRegistrationTech = snap?.regTech,
             networkType = sim.networkType,
-            wifiCallingMode = wfcMode
+            wifiCallingMode = wfcMode,
+            voiceNetworkType = sim.voiceNetworkType,
+            nrVopsSupported = sim.nrVopsSupported
         )
     }
 

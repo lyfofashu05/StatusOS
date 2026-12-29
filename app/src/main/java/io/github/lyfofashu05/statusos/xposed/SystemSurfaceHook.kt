@@ -32,15 +32,18 @@ internal object SystemSurfaceHook {
             options.iosVolume + ", corners=" + options.unifiedCorners + ", controlCenter=" + options.iosControlCenter)
         if (!options.needsPlugin) return
 
-        // 在插件第一次创建对象前接入，保证控制中心和音量面板首次读取的尺寸就一致。
-        XposedBridge.hookAllMethods(factory, "createClassLoader", object : XC_MethodHook() {
+        val hookCallback = object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
-                val plugin = param.result as? ClassLoader ?: return
-                val app = XposedHelpers.getObjectField(param.thisObject, "pluginAppInfo") as? ApplicationInfo ?: return
+                val plugin = (param.result as? ClassLoader)
+                    ?: runCatching { XposedHelpers.getObjectField(param.thisObject, "pluginClassLoader") as? ClassLoader }.getOrNull()
+                    ?: return
+                val app = runCatching { XposedHelpers.getObjectField(param.thisObject, "pluginAppInfo") as? ApplicationInfo }.getOrNull() ?: return
                 if (app.packageName != "com.vivo.systemuiplugin") return
                 synchronized(loaders) { if (loaders.put(plugin, true) != null) return }
                 val context = XposedHelpers.getObjectField(param.thisObject, "hostContext") as Context
-                XposedBridge.log("StatusOS: intercepted com.vivo.systemuiplugin (volume=${options.iosVolume}, controlCenter=${options.iosControlCenter}, corners=${options.unifiedCorners})")
+                val msg = "StatusOS: intercepted com.vivo.systemuiplugin (volume=${options.iosVolume}, controlCenter=${options.iosControlCenter}, corners=${options.unifiedCorners})"
+                android.util.Log.i("StatusOS", msg)
+                XposedBridge.log(msg)
                 if (options.unifiedCorners) installPart("Control Center & Volume corners") {
                     CornerHook.installPlugin(plugin, DisplayCorners.read(context))
                 }
@@ -49,6 +52,9 @@ internal object SystemSurfaceHook {
                 }
                 if (options.iosVolume) installPart("Volume Panel") { VolumeHook(plugin).install() }
             }
-        })
+        }
+        android.util.Log.i("StatusOS", "StatusOS ${BuildConfig.VERSION_NAME}: hooking PluginFactory (volume=${options.iosVolume}, cc=${options.iosControlCenter}, corners=${options.unifiedCorners})")
+        XposedBridge.hookAllMethods(factory, "createClassLoader", hookCallback)
+        runCatching { XposedBridge.hookAllMethods(factory, "createPlugin", hookCallback) }
     }
 }

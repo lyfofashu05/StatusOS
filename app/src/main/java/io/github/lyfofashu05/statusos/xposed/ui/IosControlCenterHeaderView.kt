@@ -156,14 +156,43 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         val nowMs = SystemClock.uptimeMillis()
         if (marqueeStartUptimeMs == 0L) marqueeStartUptimeMs = nowMs
 
-        cachedRows.forEachIndexed { i, row ->
-            val cy = height * 0.5f + i * ROW_PITCH_PT * p
+        val isDualSim = cachedRows.count { it.sim != null } >= 2
+        val showSeparateWifiRow = isDualSim && state.wifiConnected
+        val rowPitch = if (showSeparateWifiRow) DUAL_WIFI_ROW_PITCH_PT * p else ROW_PITCH_PT * p
+
+        if (showSeparateWifiRow) {
+            val cy = height * 0.5f - rowPitch * 0.5f
             var x = 0f
-            val showVpn = i == 0 && state.vpnActive
+            val showVpn = state.vpnActive
+            val trailingW = if (showVpn) (GAP_VPN_PT + VPN_W_PT) * p else 0f
+            val voiceW = drawStackedVoice(canvas, x, cy, p, VoiceServiceType.VOWIFI)
+            x += voiceW + GAP_ICON_PT * p
+            val s = WIFI_H_PT * p / IosWifiGlyph.GLYPH_HEIGHT_UNITS
+            wifiGlyph.draw(canvas, x, cy, s, state.wifiLevel.coerceIn(0, 3), Color.WHITE, DIM_WHITE)
+            x += WIFI_H_PT * WIFI_ASPECT * p + GAP_PT * p
+
+            val label = state.wifiSsid.ifBlank { "Wi-Fi" }
+            val availableW = (maxRight - x - trailingW).coerceAtLeast(0f)
+            val drawn = drawMarqueeText(canvas, label, x, cy, availableW, p, nowMs)
+            if (drawn.overflowed) needsMarqueeFrame = true
+            x += drawn.usedWidth
+            if (showVpn) {
+                x += GAP_VPN_PT * p
+                drawBadge(canvas, x, cy, "VPN", VPN_W_PT, VPN_H_PT, VPN_TEXT_PT, VPN_STROKE_PT, p)
+            }
+        }
+
+        cachedRows.forEachIndexed { i, row ->
+            val cy = if (showSeparateWifiRow) {
+                height * 0.5f + (i + 0.5f) * rowPitch
+            } else {
+                height * 0.5f + i * rowPitch
+            }
+            var x = 0f
+            val showVpn = !showSeparateWifiRow && i == 0 && state.vpnActive
             val trailingW = if (showVpn) (GAP_VPN_PT + VPN_W_PT) * p else 0f
 
-            if (i == 0 && state.wifiConnected) {
-                // Exact status bar stacked Vo/WiFi + exact status bar Wi-Fi glyph (no custom box).
+            if (!showSeparateWifiRow && !isDualSim && i == 0 && state.wifiConnected) {
                 val voiceW = drawStackedVoice(canvas, x, cy, p, VoiceServiceType.VOWIFI)
                 x += voiceW + GAP_ICON_PT * p
                 val s = WIFI_H_PT * p / IosWifiGlyph.GLYPH_HEIGHT_UNITS
@@ -380,6 +409,7 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         const val LEFT_PT = 44.1f
         const val TEXT_RIGHT_LIMIT_PT = 266f
         const val ROW_PITCH_PT = 21.8f
+        const val DUAL_WIFI_ROW_PITCH_PT = 17.5f
 
         const val BARS_W_PT = 19.2f
         const val BAR_W_PT = 3.2f

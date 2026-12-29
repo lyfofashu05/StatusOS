@@ -72,7 +72,9 @@ data class SimSignalState(
     val networkType: Int = 0,
     val carrierAggregation: Boolean = false,
     val bandwidthCount: Int = 0,
-    val voiceService: VoiceServiceType = VoiceServiceType.NONE
+    val voiceService: VoiceServiceType = VoiceServiceType.NONE,
+    val voiceNetworkType: Int = 0,
+    val nrVopsSupported: Boolean = false
 )
 
 data class ClusterSlotVisibility(
@@ -438,15 +440,20 @@ object IosStatusRules {
         else -> LeadingAccessory.NONE
     }
 
-    /** Determine VoLTE / VoNR state from IMS registration attributes and cellular RAT. */
+    /** Determine VoLTE / VoNR state from IMS registration attributes, 5G SA VoPS, and cellular RAT. */
     fun resolveVoiceService(
         imsTransportType: Int?,
         imsRegistrationTech: Int?,
         networkType: Int,
-        wifiCallingMode: WifiCallingMode
+        wifiCallingMode: WifiCallingMode,
+        voiceNetworkType: Int = 0,
+        nrVopsSupported: Boolean = false
     ): VoiceServiceType {
         if (wifiCallingMode != WifiCallingMode.NONE) return VoiceServiceType.NONE
         if (imsRegistrationTech == IMS_REG_TECH_NR) return VoiceServiceType.VONR
+        if (networkType == NETWORK_TYPE_NR && (voiceNetworkType == NETWORK_TYPE_NR || nrVopsSupported)) {
+            return VoiceServiceType.VONR
+        }
         if (imsRegistrationTech == IMS_REG_TECH_LTE) return VoiceServiceType.VOLTE
         if (imsTransportType == IMS_TRANSPORT_WWAN) {
             return when (networkType) {
