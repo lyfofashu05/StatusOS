@@ -164,10 +164,10 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Reverted notification stacking**: Restored stock OriginOS notification icon layout in the status bar.
-          - **iOS green charging battery**: Restored iOS green capsule fill (\`BatteryTone.CHARGING_GREEN\`) whenever charging.
-          - **Status bar \`VoWiFi\` badge**: Replaces \`VoLTE\`/\`VoNR\` with a left-aligned stacked \`Vo/WiFi\` badge while Wi-Fi is connected, and hides automatically when Wi-Fi disconnects or turns off.
-          - **Expanded QS header**: On cellular, shows \`4G/5G/5G+/5G++/3G/E\` to the left of the signal bars and the stock carrier/network name (e.g., \`JIO 4G\`, \`JIO TRUE 5G\`, \`Airtel\`) to the right. On Wi-Fi, shows the Wi-Fi glyph, \`VoWiFi\` badge, and connected Wi-Fi network name (SSID).
+          - **Exact status bar icons in expanded QS**: Removed the custom boxed \`VoWiFi\` badge and reused the exact same stacked \`Vo/WiFi\`, \`Vo/LTE\`, \`Vo/NR\` glyphs and superscript RAT styling (\`4G/5G/5G+/5G++\`) from the status bar.
+          - **Cellular QS order**: Shows \`[VoLTE/VoNR]\` → \`[4G/5G+/5G++]\` → \`[Signal Bars]\` → \`[Carrier Name]\` when mobile data is on.
+          - **Instant carrier & Wi-Fi SSID updates**: Prioritizes \`ServiceState.operatorAlphaLong\` (e.g., \`JIO TRUE 5G\`) over stale cached names and resolves Wi-Fi SSID immediately inside \`onAvailable\` / \`onCapabilitiesChanged\`.
+          - **Smooth marquee scrolling**: Long carrier names and Wi-Fi SSIDs scroll smoothly inside their clipped slot width (YT Music style) instead of cutting off with \`...\`.
 
           ### Assets
           EOF

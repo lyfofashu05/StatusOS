@@ -7,18 +7,20 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.SystemClock
 import android.text.TextPaint
-import android.text.TextUtils
 import android.view.View
 import io.github.lyfofashu05.statusos.model.ControlCenterLeadingIcon
 import io.github.lyfofashu05.statusos.model.ControlCenterRow
 import io.github.lyfofashu05.statusos.model.IosStatusRules
 import io.github.lyfofashu05.statusos.model.NetworkDisplayState
 import io.github.lyfofashu05.statusos.model.SimSignalState
+import io.github.lyfofashu05.statusos.model.VoiceServiceType
 
 /**
- * 控制中心左侧每张卡占一行，依次绘制信号、卡标签和运营商，首行再显示 Wi-Fi 和 VPN 标记。
- * 按 402 pt 宽的参考画板缩放，第一行在视图内居中，第二行下移 [ROW_PITCH_PT]，父容器需要允许越界绘制。
+ * Expanded QS / Control Center header reusing the exact same stacked VoWiFi/VoLTE/VoNR,
+ * RAT (4G/5G/5G+/5G++), signal bar, and Wi-Fi glyphs as the status bar.
+ * Long carrier/SSID labels scroll smoothly (marquee) within the clipped slot width.
  */
 class IosControlCenterHeaderView(context: Context) : View(context), NetworkStateView {
 
@@ -35,20 +37,39 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         color = Color.WHITE
     }
 
-    private val carrierPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = StatusBarFont.get(context, 500)
+    private val carrierPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = StatusBarFont.get(context, 600)
         color = Color.WHITE
     }
 
-    private val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = StatusBarFont.get(context, 600)
+    private val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = StatusBarFont.get(context, 700)
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
     }
 
+    private val voicePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = StatusBarFont.get(context, 700)
+        fontFeatureSettings = "tnum"
+        color = Color.WHITE
+        textAlign = Paint.Align.LEFT
+    }
+
+    private val ratPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = StatusBarFont.get(context, 700)
+        fontFeatureSettings = "tnum"
+        color = Color.WHITE
+    }
+
     private val rect = RectF()
     private val textBounds = Rect()
+    private val voiceTopBounds = Rect()
+    private val voiceBottomBounds = Rect()
+    private val ratBounds = Rect()
+    private val ratSuffixBounds = Rect()
     private var cachedRows: List<ControlCenterRow> = IosStatusRules.resolveControlCenterRows(state)
+    private var marqueeStartUptimeMs: Long = 0L
+    private var lastMarqueeSignature: String = ""
 
     init {
         setWillNotDraw(false)
@@ -60,6 +81,11 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         if (this.state == state) return
         this.state = state
         cachedRows = IosStatusRules.resolveControlCenterRows(state)
+        val sig = "${state.wifiConnected}|${state.wifiSsid}|${cachedRows.joinToString(",") { it.text }}"
+        if (sig != lastMarqueeSignature) {
+            lastMarqueeSignature = sig
+            marqueeStartUptimeMs = SystemClock.uptimeMillis()
+        }
         invalidate()
     }
 
@@ -83,12 +109,12 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        marqueeStartUptimeMs = SystemClock.uptimeMillis()
         syncHorizontalOffset()
     }
 
     /**
-     * 左侧首图标按祖先视图的布局坐标对齐到 LEFT_PT。
-     * 忽略下拉、位置复位等动画产生的临时 translationX，避免旋转后偏移量停留在屏幕外。
+     * Align leading icon to LEFT_PT using resting layout coordinates (ignoring transient animation offsets).
      */
     fun syncHorizontalOffset() {
         val dm = resources.displayMetrics
@@ -110,7 +136,6 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
             restingLeft += p.left
             p = p.parent
         }
-        // 旋转后的首帧可能已切换到竖屏参数，容器仍使用横屏宽度。等两者一致后再排版。
         val host = qsHost
         if (host != null && host.width > 0 && host.height > 0 && host.width > host.height) {
             return
@@ -127,6 +152,10 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         val p = pt()
         val maxRight = (TEXT_RIGHT_LIMIT_PT - LEFT_PT) * p
         val reserveAirplaneSlot = cachedRows.any { it.leadingIcon == ControlCenterLeadingIcon.AIRPLANE }
+        var needsMarqueeFrame = false
+        val nowMs = SystemClock.uptimeMillis()
+        if (marqueeStartUptimeMs == 0L) marqueeStartUptimeMs = nowMs
+
         cachedRows.forEachIndexed { i, row ->
             val cy = height * 0.5f + i * ROW_PITCH_PT * p
             var x = 0f
@@ -134,20 +163,18 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
             val trailingW = if (showVpn) (GAP_VPN_PT + VPN_W_PT) * p else 0f
 
             if (i == 0 && state.wifiConnected) {
+                // Exact status bar stacked Vo/WiFi + exact status bar Wi-Fi glyph (no custom box).
+                val voiceW = drawStackedVoice(canvas, x, cy, p, VoiceServiceType.VOWIFI)
+                x += voiceW + GAP_ICON_PT * p
                 val s = WIFI_H_PT * p / IosWifiGlyph.GLYPH_HEIGHT_UNITS
                 wifiGlyph.draw(canvas, x, cy, s, state.wifiLevel.coerceIn(0, 3), Color.WHITE, DIM_WHITE)
-                x += (WIFI_H_PT * WIFI_ASPECT + GAP_PT) * p
-                drawBadge(canvas, x, cy, "VoWiFi", VOWIFI_W_PT, BADGE_H_PT, BADGE_TEXT_PT, BADGE_STROKE_PT, p)
-                x += (VOWIFI_W_PT + GAP_PT) * p
+                x += WIFI_H_PT * WIFI_ASPECT * p + GAP_PT * p
 
                 val label = state.wifiSsid.ifBlank { "Wi-Fi" }
-                carrierPaint.textSize = CARRIER_TEXT_PT * p
-                val text = TextUtils.ellipsize(
-                    label, carrierPaint, (maxRight - x - trailingW).coerceAtLeast(0f), TextUtils.TruncateAt.END
-                ).toString()
-                carrierPaint.getTextBounds(text, 0, text.length, textBounds)
-                canvas.drawText(text, x - textBounds.left, cy - textBounds.exactCenterY(), carrierPaint)
-                x += textBounds.width()
+                val availableW = (maxRight - x - trailingW).coerceAtLeast(0f)
+                val drawn = drawMarqueeText(canvas, label, x, cy, availableW, p, nowMs)
+                if (drawn.overflowed) needsMarqueeFrame = true
+                x += drawn.usedWidth
                 if (showVpn) {
                     x += GAP_VPN_PT * p
                     drawBadge(canvas, x, cy, "VPN", VPN_W_PT, VPN_H_PT, VPN_TEXT_PT, VPN_STROKE_PT, p)
@@ -159,12 +186,15 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
                 ControlCenterLeadingIcon.SIGNAL_BARS -> {
                     val sim = row.sim
                     if (sim != null) {
-                        val rat = sim.ratLabel.takeIf { state.mobileDataEnabled && IosStatusRules.isSimEffectivelyInService(sim) }.orEmpty()
+                        val inSvc = IosStatusRules.isSimEffectivelyInService(sim)
+                        if (state.mobileDataEnabled && inSvc && sim.voiceService != VoiceServiceType.NONE) {
+                            val voiceW = drawStackedVoice(canvas, x, cy, p, sim.voiceService)
+                            x += voiceW + GAP_ICON_PT * p
+                        }
+                        val rat = sim.ratLabel.takeIf { state.mobileDataEnabled && inSvc }.orEmpty()
                         if (rat.isNotEmpty()) {
-                            carrierPaint.textSize = QS_RAT_TEXT_PT * p
-                            carrierPaint.getTextBounds(rat, 0, rat.length, textBounds)
-                            canvas.drawText(rat, x - textBounds.left, cy - textBounds.exactCenterY(), carrierPaint)
-                            x += textBounds.width() + GAP_RAT_BARS_PT * p
+                            val ratW = drawRatLabel(canvas, rat, x, cy, p)
+                            x += ratW + GAP_RAT_BARS_PT * p
                         }
                         drawBars(canvas, x, cy, sim, p)
                         x += (BARS_W_PT + GAP_BARS_BADGE_PT) * p
@@ -185,13 +215,10 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
                 x += (BADGE_W_PT + GAP_PT) * p
             }
 
-            carrierPaint.textSize = CARRIER_TEXT_PT * p
-            val text = TextUtils.ellipsize(
-                row.text, carrierPaint, (maxRight - x - trailingW).coerceAtLeast(0f), TextUtils.TruncateAt.END
-            ).toString()
-            carrierPaint.getTextBounds(text, 0, text.length, textBounds)
-            canvas.drawText(text, x - textBounds.left, cy - textBounds.exactCenterY(), carrierPaint)
-            x += textBounds.width()
+            val availableW = (maxRight - x - trailingW).coerceAtLeast(0f)
+            val drawn = drawMarqueeText(canvas, row.text, x, cy, availableW, p, nowMs)
+            if (drawn.overflowed) needsMarqueeFrame = true
+            x += drawn.usedWidth
 
             if (showVpn) {
                 x += GAP_VPN_PT * p
@@ -199,15 +226,120 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
             }
         }
         if (state.focusOn) {
-            // 第二行的专注模式月亮与电池右缘对齐。
             val size = MOON_PT * p
             val right = (MOON_RIGHT_PT - LEFT_PT) * p
             val cy = height * 0.5f + ROW_PITCH_PT * p
             IosStatusGlyphs.drawMoon(canvas, right - size, cy - size * 0.5f, size, Color.WHITE)
         }
+        if (needsMarqueeFrame && isAttachedToWindow && visibility == VISIBLE) {
+            postInvalidateOnAnimation()
+        }
     }
 
-    // 四根信号柱底部对齐，每根宽 3.2 pt，高依次为 4.6、7、9.6、12 pt，总宽 19.2 pt。
+    private data class MarqueeResult(val usedWidth: Float, val overflowed: Boolean)
+
+    private fun drawMarqueeText(
+        canvas: Canvas,
+        text: String,
+        left: Float,
+        cy: Float,
+        availableW: Float,
+        p: Float,
+        nowMs: Long
+    ): MarqueeResult {
+        if (text.isEmpty() || availableW <= 0f) return MarqueeResult(0f, false)
+        carrierPaint.textSize = CARRIER_TEXT_PT * p
+        carrierPaint.getTextBounds(text, 0, text.length, textBounds)
+        val textW = textBounds.width().toFloat()
+        val baseline = cy - textBounds.exactCenterY()
+        if (textW <= availableW) {
+            canvas.drawText(text, left - textBounds.left, baseline, carrierPaint)
+            return MarqueeResult(textW, false)
+        }
+        val gap = MARQUEE_GAP_PT * p
+        val cycleDist = textW + gap
+        val speedPxPerMs = MARQUEE_SPEED_PT_PER_SEC * p / 1000f
+        val scrollMs = (cycleDist / speedPxPerMs).toLong().coerceAtLeast(1L)
+        val totalCycleMs = MARQUEE_PAUSE_MS + scrollMs
+        val elapsed = (nowMs - marqueeStartUptimeMs).coerceAtLeast(0L) % totalCycleMs
+        val offset = if (elapsed <= MARQUEE_PAUSE_MS) {
+            0f
+        } else {
+            (elapsed - MARQUEE_PAUSE_MS) * speedPxPerMs
+        }
+
+        val halfH = ROW_PITCH_PT * p * 0.55f
+        canvas.save()
+        canvas.clipRect(left, cy - halfH, left + availableW, cy + halfH)
+        canvas.drawText(text, left - textBounds.left - offset, baseline, carrierPaint)
+        canvas.drawText(text, left - textBounds.left - offset + cycleDist, baseline, carrierPaint)
+        canvas.restore()
+        return MarqueeResult(availableW, true)
+    }
+
+    /** Draw exact status-bar-style stacked Vo/WiFi, Vo/LTE, or Vo/NR (strictly left-aligned, no box). */
+    private fun drawStackedVoice(
+        canvas: Canvas,
+        left: Float,
+        cy: Float,
+        p: Float,
+        voice: VoiceServiceType
+    ): Float {
+        val topLabel = "Vo"
+        val bottomLabel = when (voice) {
+            VoiceServiceType.VOWIFI -> "WiFi"
+            VoiceServiceType.VONR -> "NR"
+            else -> "LTE"
+        }
+        voicePaint.textSize = VOICE_TOP_PT * p
+        voicePaint.getTextBounds(topLabel, 0, topLabel.length, voiceTopBounds)
+        voicePaint.textSize = VOICE_BOTTOM_PT * p
+        voicePaint.getTextBounds(bottomLabel, 0, bottomLabel.length, voiceBottomBounds)
+
+        val topH = voiceTopBounds.height().toFloat()
+        val bottomH = voiceBottomBounds.height().toFloat()
+        val gap = STACK_GAP_PT * p
+        val blockTop = cy - (topH + gap + bottomH) * 0.5f
+
+        val topBaseline = blockTop - voiceTopBounds.top
+        val bottomBaseline = blockTop + topH + gap - voiceBottomBounds.top
+
+        voicePaint.textSize = VOICE_TOP_PT * p
+        canvas.drawText(topLabel, left - voiceTopBounds.left, topBaseline, voicePaint)
+        voicePaint.textSize = VOICE_BOTTOM_PT * p
+        canvas.drawText(bottomLabel, left - voiceBottomBounds.left, bottomBaseline, voicePaint)
+        return maxOf(voiceTopBounds.width(), voiceBottomBounds.width()).toFloat()
+    }
+
+    /** Draw RAT label (4G, 4G+, 5G, 5G+, 5G++, 3G, E) matching status bar typography. */
+    private fun drawRatLabel(canvas: Canvas, label: String, left: Float, cy: Float, p: Float): Float {
+        val (main, suffix) = IosStatusRules.splitRatLabel(label)
+        ratPaint.textSize = RAT_TEXT_PT * p
+        ratPaint.textScaleX = 1.0f
+        ratPaint.letterSpacing = 0.0f
+        ratPaint.getTextBounds(main, 0, main.length, ratBounds)
+        val baseline = cy - ratBounds.exactCenterY() + RAT_BASELINE_SHIFT_PT * p
+        canvas.drawText(main, left - ratBounds.left, baseline, ratPaint)
+        if (suffix.isEmpty()) return ratBounds.width().toFloat()
+
+        val scaleFactor = if (suffix == "++") RAT_DOUBLE_PLUS_SCALE else RAT_SUFFIX_SCALE
+        ratPaint.textSize = RAT_TEXT_PT * scaleFactor * p
+        ratPaint.textScaleX = if (suffix == "++") 0.88f else 1f
+        ratPaint.letterSpacing = if (suffix == "++") -0.06f else 0f
+        ratPaint.getTextBounds(suffix, 0, suffix.length, ratSuffixBounds)
+        val isPlus = suffix.startsWith("+")
+        val gap = (if (isPlus) RAT_PLUS_GAP_PT else RAT_SUFFIX_GAP_PT) * p
+        val suffixLeft = left + ratBounds.width() + gap
+        val suffixBaseline = if (isPlus) {
+            cy - ratSuffixBounds.exactCenterY() - RAT_PLUS_RISE_PT * p
+        } else {
+            baseline
+        }
+        canvas.drawText(suffix, suffixLeft - ratSuffixBounds.left, suffixBaseline, ratPaint)
+        return ratBounds.width() + gap + ratSuffixBounds.width()
+    }
+
+    // Four bottom-aligned signal bars matching the status bar geometry.
     private fun drawBars(canvas: Canvas, left: Float, cy: Float, sim: SimSignalState, p: Float) {
         val level = if (IosStatusRules.isSimEffectivelyInService(sim)) sim.level.coerceIn(0, 4) else 0
         val barW = BAR_W_PT * p
@@ -259,16 +391,27 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
 
         const val GAP_BARS_BADGE_PT = 5.3f
         const val GAP_RAT_BARS_PT = 4.6f
+        const val GAP_ICON_PT = 5.0f
         const val GAP_PT = 5.7f
         const val GAP_VPN_PT = 5.2f
 
+        const val VOICE_TOP_PT = 7.2f
+        const val VOICE_BOTTOM_PT = 7.0f
+        const val STACK_GAP_PT = 1.15f
+
+        const val RAT_TEXT_PT = 14.0f
+        const val RAT_SUFFIX_SCALE = 0.72f
+        const val RAT_DOUBLE_PLUS_SCALE = 0.60f
+        const val RAT_SUFFIX_GAP_PT = 0.65f
+        const val RAT_PLUS_GAP_PT = 0.35f
+        const val RAT_PLUS_RISE_PT = 1.6f
+        const val RAT_BASELINE_SHIFT_PT = 0.55f
+
         const val BADGE_W_PT = 22.7f
-        const val VOWIFI_W_PT = 38.0f
         const val BADGE_H_PT = 12.2f
         const val BADGE_TEXT_PT = 8.5f
         const val BADGE_STROKE_PT = 1.0f
         const val BADGE_RADIUS_PT = 3.0f
-        const val QS_RAT_TEXT_PT = 13.5f
 
         const val VPN_W_PT = 28.8f
         const val VPN_H_PT = 14.0f
@@ -278,9 +421,13 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         const val MOON_PT = 11.7f
         const val MOON_RIGHT_PT = 358.2f
 
-        const val CARRIER_TEXT_PT = 15f
+        const val CARRIER_TEXT_PT = 14.0f
         const val WIFI_H_PT = 12.2f
         const val WIFI_ASPECT = IosWifiGlyph.GLYPH_WIDTH_UNITS / IosWifiGlyph.GLYPH_HEIGHT_UNITS
+
+        const val MARQUEE_PAUSE_MS = 1200L
+        const val MARQUEE_SPEED_PT_PER_SEC = 28f
+        const val MARQUEE_GAP_PT = 28f
 
         val DIM_WHITE = Color.argb(89, 255, 255, 255)
         const val CLS_SPLIT_QS_STATUS_BAR = "com.vivo.systemui.splitQsStatusBar.VivoSplitQsStatusBarContainer"

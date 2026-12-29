@@ -419,6 +419,8 @@ object IosStatusStateMonitor {
                     val caps = cm.getNetworkCapabilities(network)
                     if (caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                         wifiNetworks[network] = resolveWifiRssi(context, caps)
+                        val ssid = resolveWifiSsid(context, caps)
+                        if (ssid.isNotEmpty()) wifiSsid = ssid
                         defaultNetworkIsCellularOnly = false
                     } else if (caps == null) {
                         wifiNetworks[network] = DEFAULT_VALID_WIFI_RSSI
@@ -431,6 +433,8 @@ object IosStatusStateMonitor {
                         !networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                     ) {
                         wifiNetworks[network] = resolveWifiRssi(context, networkCapabilities)
+                        val ssid = resolveWifiSsid(context, networkCapabilities)
+                        if (ssid.isNotEmpty()) wifiSsid = ssid
                         if (isEligibleWifiCapabilities(networkCapabilities)) {
                             defaultNetworkIsCellularOnly = false
                         }
@@ -452,11 +456,19 @@ object IosStatusStateMonitor {
                 override fun onAvailable(network: Network) {
                     activeDefaultNetwork = network
                     val caps = cm.getNetworkCapabilities(network) ?: return
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        val ssid = resolveWifiSsid(context, caps)
+                        if (ssid.isNotEmpty()) wifiSsid = ssid
+                    }
                     updateDefaultNetworkTransport(caps)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     activeDefaultNetwork = network
+                    if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        val ssid = resolveWifiSsid(context, networkCapabilities)
+                        if (ssid.isNotEmpty()) wifiSsid = ssid
+                    }
                     updateDefaultNetworkTransport(networkCapabilities)
                 }
 
@@ -464,6 +476,7 @@ object IosStatusStateMonitor {
                     if (activeDefaultNetwork == network) {
                         activeDefaultNetwork = null
                         wifiFallbackRssi = null
+                        wifiSsid = ""
                         defaultNetworkIsCellularOnly = false
                         lastTrafficBytes = -1L
                         lastTrafficTimeMs = 0L
@@ -619,13 +632,19 @@ object IosStatusStateMonitor {
                                 val ca = readCarrierAggregation(serviceState)
                                 val bwCount = readBandwidthCount(serviceState)
                                 val refreshedCarrier = if (inSvc) {
-                                    IosStatusRules.resolveCarrierName(
-                                        carrierName = serviceState.operatorAlphaShort?.toString(),
-                                        networkOperatorName = serviceState.operatorAlphaLong?.toString(),
-                                        simOperatorName = runCatching { tm.simOperatorName }.getOrNull(),
-                                        simCarrierIdName = runCatching { tm.simCarrierIdName?.toString() }.getOrNull(),
-                                        displayName = cur.carrierName
-                                    ).ifBlank { cur.carrierName }
+                                    val freshLong = serviceState.operatorAlphaLong?.toString()?.trim().orEmpty()
+                                    val freshShort = serviceState.operatorAlphaShort?.toString()?.trim().orEmpty()
+                                    when {
+                                        freshLong.isNotEmpty() && !IosStatusRules.isEmergencyOrNoServiceLabel(freshLong) -> freshLong
+                                        freshShort.isNotEmpty() && !IosStatusRules.isEmergencyOrNoServiceLabel(freshShort) -> freshShort
+                                        else -> IosStatusRules.resolveCarrierName(
+                                            carrierName = freshLong,
+                                            networkOperatorName = freshShort,
+                                            simOperatorName = runCatching { tm.simOperatorName }.getOrNull(),
+                                            simCarrierIdName = runCatching { tm.simCarrierIdName?.toString() }.getOrNull(),
+                                            displayName = cur.carrierName
+                                        ).ifBlank { cur.carrierName }
+                                    }
                                 } else {
                                     cur.carrierName.ifBlank {
                                         IosStatusRules.resolveCarrierName(
