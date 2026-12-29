@@ -858,11 +858,44 @@ object SystemUiIosBarHook {
         }
     }
 
+    private val appliedIgnoredSlots = WeakHashMap<ViewGroup, Set<String>>()
+
+    private fun desiredIgnoredSlots(config: HookConfig): Set<String> {
+        if (!config.isEnabled()) return emptySet()
+        val slots = linkedSetOf("wifi", "mobile", "airplane")
+        if (config.isShowStatusAccessories()) {
+            slots.addAll(listOf("mute", "volume", "vibrate", "silent", "ringer", "vibrate_mode", "mute_mode", "volume_mute", "volume_vibrate"))
+        }
+        if (config.isShowVolteVonr()) {
+            slots.addAll(listOf("volte", "vonr", "vowifi", "wifi_calling", "hd"))
+        }
+        if (config.isShowNetworkSpeed()) {
+            slots.addAll(listOf("network_speed", "speed"))
+        }
+        return slots
+    }
+
+    private fun syncIgnoredSlots(container: ViewGroup, desired: Set<String>) {
+        if (container.javaClass.name != CLS_STATUS_ICON_CONTAINER) return
+        val prev = synchronized(appliedIgnoredSlots) { appliedIgnoredSlots[container] ?: emptySet() }
+        if (prev == desired) return
+        val toRemove = prev - desired
+        val toAdd = desired - prev
+        for (slot in toRemove) {
+            runCatching { XposedHelpers.callMethod(container, "removeIgnoredSlot", slot) }
+        }
+        for (slot in toAdd) {
+            runCatching { XposedHelpers.callMethod(container, "addIgnoredSlot", slot) }
+        }
+        synchronized(appliedIgnoredSlots) { appliedIgnoredSlots[container] = desired }
+    }
+
     private fun applyStockIconVisibility(container: ViewGroup, config: HookConfig) {
         val res = container.resources
         val stateTagId = res.getIdentifier("status_bar_view_state_tag", "id", container.context.packageName)
 
         if (!config.isEnabled()) {
+            syncIgnoredSlots(container, emptySet())
             container.alpha = 1f
             var changed = false
             for (i in 0 until container.childCount) {
@@ -880,8 +913,9 @@ object SystemUiIosBarHook {
                 hideIconChild(child, stateTagId, collapse = false)
             }
         } else {
-            // Keep all non-replaced stock icons (BT, headset, hotspot, rotate, alarm, etc.) cleanly on the right.
-            // Replaced icons (network/wifi/airplane/volte/speed/mute/volume) collapse with View.GONE so zero gap remains.
+            // Officially ignore replaced slots on StatusIconContainer so it excludes them from
+            // width/overflow math and keeps real stock icons (BT, headset, hotspot, etc.) visible natively.
+            syncIgnoredSlots(container, desiredIgnoredSlots(config))
             container.alpha = 1f
             var changed = false
             for (i in 0 until container.childCount) {

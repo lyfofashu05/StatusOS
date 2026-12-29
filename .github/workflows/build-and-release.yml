@@ -164,8 +164,7 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Restored clean stock icon layout & alignment**: Removed the custom middle-slot hole inside \`IosNetworkClusterView\` and manual per-icon \`translationX\` overrides so stock \`StatusIconContainer\` manages all non-replaced system icons (BT, headset, hotspot, rotate, alarm, etc.) with pure stock logic.
-          - **Uniform \`5.0 dp\` spacing everywhere**: Unified all gaps across \`statusIcons ↔ network speed ↔ VoLTE/VoNR/VoWiFi ↔ signal bars ↔ RAT/Wi-Fi ↔ battery\` to an exact \`5.0 dp\`.
+          - **Native \`StatusIconContainer.addIgnoredSlot\` for replaced icons**: Excluded \`wifi\`, \`mobile\`, \`airplane\`, \`mute\`, \`volume\`, \`volte\`, \`vonr\`, \`vowifi\`, and \`speed\` from stock \`StatusIconContainer\` width/overflow calculation so real system icons (\`vivo_headset\`, \`bluetooth\`, \`data_saver\`, \`performance_mode\`, hotspot, alarm, rotate, etc.) get the full available width natively with zero flicker and zero negative translation.
 
           ### Assets
           EOF
