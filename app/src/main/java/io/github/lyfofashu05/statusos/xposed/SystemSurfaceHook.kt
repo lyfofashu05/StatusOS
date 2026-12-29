@@ -33,13 +33,14 @@ internal object SystemSurfaceHook {
         if (!options.needsPlugin) return
 
         // 在插件第一次创建对象前接入，保证控制中心和音量面板首次读取的尺寸就一致。
-        XposedHelpers.findAndHookMethod(factory, "createClassLoader", object : XC_MethodHook() {
+        XposedBridge.hookAllMethods(factory, "createClassLoader", object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val plugin = param.result as? ClassLoader ?: return
-                val app = XposedHelpers.getObjectField(param.thisObject, "pluginAppInfo") as ApplicationInfo
+                val app = XposedHelpers.getObjectField(param.thisObject, "pluginAppInfo") as? ApplicationInfo ?: return
                 if (app.packageName != "com.vivo.systemuiplugin") return
                 synchronized(loaders) { if (loaders.put(plugin, true) != null) return }
                 val context = XposedHelpers.getObjectField(param.thisObject, "hostContext") as Context
+                XposedBridge.log("StatusOS: intercepted com.vivo.systemuiplugin (volume=${options.iosVolume}, controlCenter=${options.iosControlCenter}, corners=${options.unifiedCorners})")
                 if (options.unifiedCorners) installPart("Control Center & Volume corners") {
                     CornerHook.installPlugin(plugin, DisplayCorners.read(context))
                 }

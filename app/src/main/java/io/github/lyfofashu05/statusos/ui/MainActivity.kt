@@ -89,12 +89,22 @@ class MainActivity : AppCompatActivity() {
         binding.swVolume.isChecked = prefs.iosVolume
         binding.swCorners.isChecked = prefs.unifiedCorners
         renderCorners(prefs.unifiedCorners)
-        binding.swControlCenter.setOnCheckedChangeListener { _, v -> prefs.iosControlCenter = v }
+        val notifyRestartNeeded = {
+            Toast.makeText(this, "Restart System UI to apply", Toast.LENGTH_SHORT).show()
+        }
+        binding.swControlCenter.setOnCheckedChangeListener { _, v ->
+            prefs.iosControlCenter = v
+            notifyRestartNeeded()
+        }
         binding.swVideoBrightness.setOnCheckedChangeListener { _, v -> prefs.videoBrightness = v }
-        binding.swVolume.setOnCheckedChangeListener { _, v -> prefs.iosVolume = v }
+        binding.swVolume.setOnCheckedChangeListener { _, v ->
+            prefs.iosVolume = v
+            notifyRestartNeeded()
+        }
         binding.swCorners.setOnCheckedChangeListener { _, v ->
             prefs.unifiedCorners = v
             renderCorners(v)
+            notifyRestartNeeded()
         }
         binding.swHideNotifs.isChecked = prefs.isHideNotificationIcons
         binding.swClockCenter.isChecked = prefs.isIosClockLayout

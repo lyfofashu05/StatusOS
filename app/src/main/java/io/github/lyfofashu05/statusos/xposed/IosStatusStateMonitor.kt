@@ -632,19 +632,29 @@ object IosStatusStateMonitor {
                                 val ca = readCarrierAggregation(serviceState)
                                 val bwCount = readBandwidthCount(serviceState)
                                 val refreshedCarrier = if (inSvc) {
+                                    val subInfo = runCatching { subMgr.getActiveSubscriptionInfo(subId) }.getOrNull()
+                                    val exactSubCarrier = subInfo?.carrierName?.toString()?.trim().orEmpty()
+                                        .takeUnless { IosStatusRules.isEmergencyOrNoServiceLabel(it) }
+                                    val rawLong = runCatching {
+                                        XposedHelpers.getObjectField(serviceState, "mOperatorAlphaLongRaw") as? String
+                                    }.getOrNull()?.trim().orEmpty()
+                                        .takeUnless { IosStatusRules.isEmergencyOrNoServiceLabel(it) }
                                     val freshLong = serviceState.operatorAlphaLong?.toString()?.trim().orEmpty()
+                                        .takeUnless { IosStatusRules.isEmergencyOrNoServiceLabel(it) }
                                     val freshShort = serviceState.operatorAlphaShort?.toString()?.trim().orEmpty()
-                                    when {
-                                        freshLong.isNotEmpty() && !IosStatusRules.isEmergencyOrNoServiceLabel(freshLong) -> freshLong
-                                        freshShort.isNotEmpty() && !IosStatusRules.isEmergencyOrNoServiceLabel(freshShort) -> freshShort
-                                        else -> IosStatusRules.resolveCarrierName(
-                                            carrierName = freshLong,
-                                            networkOperatorName = freshShort,
+                                        .takeUnless { IosStatusRules.isEmergencyOrNoServiceLabel(it) }
+                                    exactSubCarrier
+                                        ?: rawLong
+                                        ?: freshLong
+                                        ?: freshShort
+                                        ?: cur.carrierName.takeUnless { IosStatusRules.isEmergencyOrNoServiceLabel(it) }
+                                        ?: IosStatusRules.resolveCarrierName(
+                                            carrierName = null,
+                                            networkOperatorName = null,
                                             simOperatorName = runCatching { tm.simOperatorName }.getOrNull(),
                                             simCarrierIdName = runCatching { tm.simCarrierIdName?.toString() }.getOrNull(),
                                             displayName = cur.carrierName
-                                        ).ifBlank { cur.carrierName }
-                                    }
+                                        )
                                 } else {
                                     cur.carrierName.ifBlank {
                                         IosStatusRules.resolveCarrierName(

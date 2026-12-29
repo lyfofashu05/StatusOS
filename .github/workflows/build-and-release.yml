@@ -164,10 +164,8 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Exact status bar icons in expanded QS**: Removed the custom boxed \`VoWiFi\` badge and reused the exact same stacked \`Vo/WiFi\`, \`Vo/LTE\`, \`Vo/NR\` glyphs and superscript RAT styling (\`4G/5G/5G+/5G++\`) from the status bar.
-          - **Cellular QS order**: Shows \`[VoLTE/VoNR]\` → \`[4G/5G+/5G++]\` → \`[Signal Bars]\` → \`[Carrier Name]\` when mobile data is on.
-          - **Instant carrier & Wi-Fi SSID updates**: Prioritizes \`ServiceState.operatorAlphaLong\` (e.g., \`JIO TRUE 5G\`) over stale cached names and resolves Wi-Fi SSID immediately inside \`onAvailable\` / \`onCapabilitiesChanged\`.
-          - **Smooth marquee scrolling**: Long carrier names and Wi-Fi SSIDs scroll smoothly inside their clipped slot width (YT Music style) instead of cutting off with \`...\`.
+          - **Exact carrier text**: Uses live \`SubscriptionInfo.carrierName\` (e.g., \`JIO 4G — Jio\`, matching Settings) and raw \`ServiceState.mOperatorAlphaLongRaw\` instead of letting \`onServiceStateChanged\` overwrite it with the short \`simOperatorName\` (\`Jio\`).
+          - **Hardened Volume Panel plugin hook**: Switched \`PluginFactory.createClassLoader\` hook to \`hookAllMethods\` with diagnostic logging and added a short restart reminder when toggling Volume Panel, Control Center, or Unified Corners.
 
           ### Assets
           EOF
