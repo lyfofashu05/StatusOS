@@ -325,12 +325,35 @@ object IosStatusStateMonitor {
         }
     }
 
+    @Volatile
+    private var wifiSsid: String = ""
+
+    private fun cleanWifiSsid(raw: String?): String {
+        val t = raw?.trim().orEmpty().removeSurrounding("\"").trim()
+        if (t.isEmpty() || t.equals("<unknown ssid>", ignoreCase = true) || t == "0x") return ""
+        return t
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveWifiSsid(context: Context, caps: NetworkCapabilities): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val fromCaps = cleanWifiSsid((caps.transportInfo as? WifiInfo)?.ssid)
+            if (fromCaps.isNotEmpty()) return fromCaps
+        }
+        val fromMgr = runCatching {
+            @Suppress("DEPRECATION")
+            cleanWifiSsid(context.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid)
+        }.getOrDefault("")
+        return fromMgr
+    }
+
     @SuppressLint("MissingPermission")
     private fun refreshActiveWifi(context: Context, dispatch: Boolean = false) {
         val wifiMgr = context.getSystemService(WifiManager::class.java)
         val wifiEnabled = runCatching { wifiMgr?.isWifiEnabled ?: false }.getOrDefault(false)
         val cm = context.getSystemService(ConnectivityManager::class.java)
         var foundRssi: Int? = null
+        var foundSsid = ""
         var activeIsWifi = false
         if (cm != null) {
             val active = cm.activeNetwork
@@ -339,6 +362,7 @@ object IosStatusStateMonitor {
                 if (wifiEnabled && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                     activeIsWifi = true
                     foundRssi = resolveWifiRssi(context, activeCaps)
+                    foundSsid = resolveWifiSsid(context, activeCaps)
                 }
                 defaultNetworkIsCellularOnly = IosStatusRules.isCellularOnlyDefaultNetwork(
                     hasCellularTransport = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
@@ -351,9 +375,11 @@ object IosStatusStateMonitor {
         if (!wifiEnabled) {
             wifiNetworks.clear()
             foundRssi = null
+            foundSsid = ""
         }
-        val changed = wifiFallbackRssi != foundRssi
+        val changed = wifiFallbackRssi != foundRssi || wifiSsid != foundSsid
         wifiFallbackRssi = foundRssi
+        wifiSsid = foundSsid
         if (activeIsWifi) {
             defaultNetworkIsCellularOnly = false
         }
@@ -1452,10 +1478,12 @@ object IosStatusStateMonitor {
             defaultNetworkIsCellularOnly = defaultNetworkIsCellularOnly
         )
         val effectiveSpeed = if (hasActiveInternet()) networkSpeedBytesPerSec else -1L
+        val effectiveWifiConnected = ov.wifiConnected ?: resolvedWifiConnected
         val next = NetworkDisplayState(
             airplaneMode = ov.airplane ?: airplaneMode,
-            wifiConnected = ov.wifiConnected ?: resolvedWifiConnected,
+            wifiConnected = effectiveWifiConnected,
             wifiLevel = ov.wifiLevel ?: resolvedWifiLevel,
+            wifiSsid = if (effectiveWifiConnected) wifiSsid else "",
             sims = resolvedSims,
             vpnActive = vpnActive,
             focusOn = ov.focus ?: focusOn,

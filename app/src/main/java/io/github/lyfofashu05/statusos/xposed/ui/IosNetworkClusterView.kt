@@ -138,7 +138,11 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
 
     private fun voiceBadgeWidthPx(u: Float, voice: io.github.lyfofashu05.statusos.model.VoiceServiceType): Float {
         if (voice == io.github.lyfofashu05.statusos.model.VoiceServiceType.NONE) return 0f
-        val bottomLabel = if (voice == io.github.lyfofashu05.statusos.model.VoiceServiceType.VONR) "NR" else "LTE"
+        val bottomLabel = when (voice) {
+            io.github.lyfofashu05.statusos.model.VoiceServiceType.VOWIFI -> "WiFi"
+            io.github.lyfofashu05.statusos.model.VoiceServiceType.VONR -> "NR"
+            else -> "LTE"
+        }
         badgePaint.textSize = VOICE_TOP_DP * u
         badgePaint.getTextBounds("Vo", 0, 2, badgeTopBounds)
         badgePaint.textSize = VOICE_BOTTOM_DP * u
@@ -414,7 +418,11 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
         voice: io.github.lyfofashu05.statusos.model.VoiceServiceType
     ) {
         val topLabel = "Vo"
-        val bottomLabel = if (voice == io.github.lyfofashu05.statusos.model.VoiceServiceType.VONR) "NR" else "LTE"
+        val bottomLabel = when (voice) {
+            io.github.lyfofashu05.statusos.model.VoiceServiceType.VOWIFI -> "WiFi"
+            io.github.lyfofashu05.statusos.model.VoiceServiceType.VONR -> "NR"
+            else -> "LTE"
+        }
         badgePaint.color = fgColor
 
         badgePaint.textSize = VOICE_TOP_DP * u

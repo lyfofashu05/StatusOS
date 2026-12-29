@@ -164,9 +164,10 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Removed all sliders**: Dropped both the scale and clock-size sliders from the settings UI and locked internal scale to \`1.0x\` with a fixed \`14 dp\` baseline.
-          - **Uniform \`14 dp\` sizing**: Clock, keyguard carrier text, stock ringer icon, battery, RAT label (\`4G/5G/3G/E\`), and signal/Wi-Fi glyphs now share a consistent \`14 dp\` visual baseline.
-          - **Horizontal notification icon stacking**: Inside OriginOS 7 \`VivoIconMerger\` (\`app:id/notificationIcons\`), the **4 newest** notifications (sorted by \`postTime\`) stay separate at full size while up to **3 older** notifications stack horizontally with subtle overlap, descending scale, alpha, and z-order, clamped cleanly before the camera cutout.
+          - **Reverted notification stacking**: Restored stock OriginOS notification icon layout in the status bar.
+          - **iOS green charging battery**: Restored iOS green capsule fill (\`BatteryTone.CHARGING_GREEN\`) whenever charging.
+          - **Status bar \`VoWiFi\` badge**: Replaces \`VoLTE\`/\`VoNR\` with a left-aligned stacked \`Vo/WiFi\` badge while Wi-Fi is connected, and hides automatically when Wi-Fi disconnects or turns off.
+          - **Expanded QS header**: On cellular, shows \`4G/5G/5G+/5G++/3G/E\` to the left of the signal bars and the stock carrier/network name (e.g., \`JIO 4G\`, \`JIO TRUE 5G\`, \`Airtel\`) to the right. On Wi-Fi, shows the Wi-Fi glyph, \`VoWiFi\` badge, and connected Wi-Fi network name (SSID).
 
           ### Assets
           EOF

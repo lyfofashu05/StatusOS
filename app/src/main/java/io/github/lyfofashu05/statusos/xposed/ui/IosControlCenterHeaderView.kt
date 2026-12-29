@@ -130,10 +130,42 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         cachedRows.forEachIndexed { i, row ->
             val cy = height * 0.5f + i * ROW_PITCH_PT * p
             var x = 0f
+            val showVpn = i == 0 && state.vpnActive
+            val trailingW = if (showVpn) (GAP_VPN_PT + VPN_W_PT) * p else 0f
+
+            if (i == 0 && state.wifiConnected) {
+                val s = WIFI_H_PT * p / IosWifiGlyph.GLYPH_HEIGHT_UNITS
+                wifiGlyph.draw(canvas, x, cy, s, state.wifiLevel.coerceIn(0, 3), Color.WHITE, DIM_WHITE)
+                x += (WIFI_H_PT * WIFI_ASPECT + GAP_PT) * p
+                drawBadge(canvas, x, cy, "VoWiFi", VOWIFI_W_PT, BADGE_H_PT, BADGE_TEXT_PT, BADGE_STROKE_PT, p)
+                x += (VOWIFI_W_PT + GAP_PT) * p
+
+                val label = state.wifiSsid.ifBlank { "Wi-Fi" }
+                carrierPaint.textSize = CARRIER_TEXT_PT * p
+                val text = TextUtils.ellipsize(
+                    label, carrierPaint, (maxRight - x - trailingW).coerceAtLeast(0f), TextUtils.TruncateAt.END
+                ).toString()
+                carrierPaint.getTextBounds(text, 0, text.length, textBounds)
+                canvas.drawText(text, x - textBounds.left, cy - textBounds.exactCenterY(), carrierPaint)
+                x += textBounds.width()
+                if (showVpn) {
+                    x += GAP_VPN_PT * p
+                    drawBadge(canvas, x, cy, "VPN", VPN_W_PT, VPN_H_PT, VPN_TEXT_PT, VPN_STROKE_PT, p)
+                }
+                return@forEachIndexed
+            }
+
             when (row.leadingIcon) {
                 ControlCenterLeadingIcon.SIGNAL_BARS -> {
                     val sim = row.sim
                     if (sim != null) {
+                        val rat = sim.ratLabel.takeIf { state.mobileDataEnabled && IosStatusRules.isSimEffectivelyInService(sim) }.orEmpty()
+                        if (rat.isNotEmpty()) {
+                            carrierPaint.textSize = QS_RAT_TEXT_PT * p
+                            carrierPaint.getTextBounds(rat, 0, rat.length, textBounds)
+                            canvas.drawText(rat, x - textBounds.left, cy - textBounds.exactCenterY(), carrierPaint)
+                            x += textBounds.width() + GAP_RAT_BARS_PT * p
+                        }
                         drawBars(canvas, x, cy, sim, p)
                         x += (BARS_W_PT + GAP_BARS_BADGE_PT) * p
                     }
@@ -152,26 +184,15 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
                 drawBadge(canvas, x, cy, row.badge, BADGE_W_PT, BADGE_H_PT, BADGE_TEXT_PT, BADGE_STROKE_PT, p)
                 x += (BADGE_W_PT + GAP_PT) * p
             }
-            val showWifi = i == 0 && state.wifiConnected
-            val showVpn = i == 0 && state.vpnActive
-            val trailingW = (if (showWifi) (GAP_PT + WIFI_H_PT * WIFI_ASPECT) * p else 0f) +
-                (if (showVpn) (GAP_VPN_PT + VPN_W_PT) * p else 0f)
 
             carrierPaint.textSize = CARRIER_TEXT_PT * p
             val text = TextUtils.ellipsize(
                 row.text, carrierPaint, (maxRight - x - trailingW).coerceAtLeast(0f), TextUtils.TruncateAt.END
             ).toString()
-            // 中文字形自带左右留白，按实际墨迹计算间距和垂直中心。
             carrierPaint.getTextBounds(text, 0, text.length, textBounds)
             canvas.drawText(text, x - textBounds.left, cy - textBounds.exactCenterY(), carrierPaint)
             x += textBounds.width()
 
-            if (showWifi) {
-                x += GAP_PT * p
-                val s = WIFI_H_PT * p / IosWifiGlyph.GLYPH_HEIGHT_UNITS
-                wifiGlyph.draw(canvas, x, cy, s, state.wifiLevel.coerceIn(0, 3), Color.WHITE, DIM_WHITE)
-                x += WIFI_H_PT * WIFI_ASPECT * p
-            }
             if (showVpn) {
                 x += GAP_VPN_PT * p
                 drawBadge(canvas, x, cy, "VPN", VPN_W_PT, VPN_H_PT, VPN_TEXT_PT, VPN_STROKE_PT, p)
@@ -237,14 +258,17 @@ class IosControlCenterHeaderView(context: Context) : View(context), NetworkState
         const val AIRPLANE_H_PT = 13.5f
 
         const val GAP_BARS_BADGE_PT = 5.3f
+        const val GAP_RAT_BARS_PT = 4.6f
         const val GAP_PT = 5.7f
         const val GAP_VPN_PT = 5.2f
 
         const val BADGE_W_PT = 22.7f
+        const val VOWIFI_W_PT = 38.0f
         const val BADGE_H_PT = 12.2f
         const val BADGE_TEXT_PT = 8.5f
         const val BADGE_STROKE_PT = 1.0f
         const val BADGE_RADIUS_PT = 3.0f
+        const val QS_RAT_TEXT_PT = 13.5f
 
         const val VPN_W_PT = 28.8f
         const val VPN_H_PT = 14.0f

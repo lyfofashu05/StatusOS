@@ -55,7 +55,8 @@ data class ControlCenterRow(
 enum class VoiceServiceType {
     NONE,
     VOLTE,
-    VONR
+    VONR,
+    VOWIFI
 }
 
 data class SimSignalState(
@@ -84,6 +85,7 @@ data class NetworkDisplayState(
     val airplaneMode: Boolean = false,
     val wifiConnected: Boolean = false,
     val wifiLevel: Int = 0,
+    val wifiSsid: String = "",
     val sims: List<SimSignalState> = emptyList(),
     val vpnActive: Boolean = false,
     /** Focus / DND moon indicator shown next to the clock and on row 2 in Control Center. */
@@ -456,8 +458,9 @@ object IosStatusRules {
         return VoiceServiceType.NONE
     }
 
-    /** Pick the status bar VoNR / VoLTE badge to display (prefers data SIM, otherwise VoNR > VoLTE). */
+    /** Pick the status bar VoWiFi / VoNR / VoLTE badge to display (VoWiFi when Wi-Fi is connected, otherwise data SIM VoNR > VoLTE). */
     fun resolveVisibleVoiceService(state: NetworkDisplayState): VoiceServiceType {
+        if (state.wifiConnected) return VoiceServiceType.VOWIFI
         if (state.airplaneMode) return VoiceServiceType.NONE
         val ordered = orderSimsForIos(state.sims).filter { it.inService && it.voiceService != VoiceServiceType.NONE }
         val dataSimVoice = ordered.firstOrNull { it.isDataSim }?.voiceService
@@ -469,10 +472,10 @@ object IosStatusRules {
 
     /**
      * Choose battery capsule fill color.
-     * Charging uses monochrome NORMAL fill with the lightning bolt (no green fill).
+     * Charging uses iOS green fill with the lightning bolt.
      */
     fun resolveBatteryVisualTone(state: BatteryDisplayState): BatteryTone = when {
-        state.pluggedIn -> BatteryTone.NORMAL
+        state.pluggedIn -> BatteryTone.CHARGING_GREEN
         state.powerSave -> BatteryTone.POWER_SAVE_YELLOW
         state.level <= 20 -> BatteryTone.LOW_RED
         else -> BatteryTone.NORMAL

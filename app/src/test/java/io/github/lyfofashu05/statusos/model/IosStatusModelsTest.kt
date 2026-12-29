@@ -136,7 +136,7 @@ class IosStatusModelsTest {
     @Test
     fun resolveBatteryVisualTone_followsIosPriorityOrder() {
         assertEquals(
-            BatteryTone.NORMAL,
+            BatteryTone.CHARGING_GREEN,
             IosStatusRules.resolveBatteryVisualTone(
                 BatteryDisplayState(level = 15, pluggedIn = true, charging = true, charged = false, powerSave = true)
             )
