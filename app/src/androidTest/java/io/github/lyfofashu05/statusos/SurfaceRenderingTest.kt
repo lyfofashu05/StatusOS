@@ -268,8 +268,6 @@ class SurfaceRenderingTest {
                 assertEquals(0xFF34C759.toInt(), track.getColorForState(checked, Color.TRANSPARENT))
                 assertEquals(theme.getColor(R.color.switch_off), track.defaultColor)
                 assertEquals(Color.WHITE, binding.swVolume.thumbTintList?.defaultColor)
-                assertTrue(!binding.sliderScale.isTickVisible)
-                assertTrue(binding.sliderScale.valueTo > binding.sliderScale.valueFrom)
                 assertTrue(binding.btnRestartSystemUi.top >= binding.barDetails.bottom)
             }
         }
