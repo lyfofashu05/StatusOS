@@ -547,23 +547,54 @@ object SystemUiIosBarHook {
 
     private fun repackVisibleStockIcons(container: ViewGroup, config: HookConfig) {
         if (!config.isEnabled() || isSplitQsIconContainer(container)) return
-        val w = container.width
-        if (w <= 0) return
         val d = container.resources.displayMetrics.density
-        val gapPx = 2.5f * d
-        var cursorRight = (w - container.paddingEnd).toFloat()
-        for (i in container.childCount - 1 downTo 0) {
+        val iconGapPx = 3.5f * d
+        val visible = ArrayList<View>(container.childCount)
+        for (i in 0 until container.childCount) {
             val child = container.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.alpha <= 0.01f) continue
             if (hiddenStockIcons.containsKey(child)) continue
-            val cw = child.width
-            if (cw <= 0) continue
-            val targetLeft = cursorRight - cw
+            if (child.width <= 0) continue
+            visible.add(child)
+        }
+        val totalW = if (visible.isEmpty()) {
+            0f
+        } else {
+            visible.sumOf { it.width } + (visible.size - 1) * iconGapPx
+        }
+        val cluster = synchronized(containerToCluster) { containerToCluster[container]?.get() }
+        cluster?.updateStockIconsWidthPx(totalW)
+
+        // Ensure visible stock icons are never clipped when positioned into the slot between speed & VoLTE.
+        if (visible.isNotEmpty()) {
+            container.clipChildren = false
+            container.clipToPadding = false
+            (container.parent as? ViewGroup)?.let { p ->
+                p.clipChildren = false
+                p.clipToPadding = false
+            }
+        }
+
+        val slotRightInParent = if (cluster != null && cluster.lastStockSlotRightInCluster >= 0f && cluster.visibility == View.VISIBLE) {
+            cluster.left + cluster.translationX + cluster.lastStockSlotRightInCluster
+        } else {
+            Float.NaN
+        }
+        var cursorRight = if (!slotRightInParent.isNaN()) {
+            slotRightInParent - container.left - container.translationX
+        } else {
+            val w = container.width
+            if (w <= 0) return
+            (w - container.paddingEnd).toFloat()
+        }
+        for (i in visible.size - 1 downTo 0) {
+            val child = visible[i]
+            val targetLeft = cursorRight - child.width
             val targetTx = targetLeft - child.left
             if (kotlin.math.abs(child.translationX - targetTx) >= 0.5f) {
                 child.translationX = targetTx
             }
-            cursorRight = targetLeft - gapPx
+            cursorRight = targetLeft - iconGapPx
         }
     }
 

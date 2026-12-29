@@ -164,8 +164,8 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Removed Volume Panel & Control Center/QS**: Disabled both hooks permanently in \`HookConfig\` / \`SystemSurfaceHook\` and removed their toggles from the settings app.
-          - **Animated iOS Liquid Glass UI**: Redesigned the settings app with a live drifting ambient mesh backdrop (\`LiquidGlassBackdropView\`), frosted translucent glass cards with specular hairline borders, a pulsing live status pill, staggered spring entrance animations, and tactile press-bounce feedback on toggles and the primary \`Restart System UI\` glass button.
+          - **Stock icons between speed and VoLTE/VoNR/VoWiFi**: Reserved a dynamic horizontal slot inside \`IosNetworkClusterView\` right between network speed and the \`VoLTE\`/\`VoNR\`/\`VoWiFi\` badge so Bluetooth, headset, hotspot, rotate, and other visible stock icons always show with uniform padding in both portrait and landscape (zero gap when none are active).
+          - **Kept \`2.5.1-beta.1\` changes**: Volume Panel & Control Center/QS permanently removed, animated iOS Liquid Glass settings UI.
 
           ### Assets
           EOF
