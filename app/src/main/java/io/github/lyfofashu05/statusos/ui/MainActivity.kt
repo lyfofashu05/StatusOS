@@ -25,7 +25,6 @@ import io.github.lyfofashu05.statusos.R
 import io.github.lyfofashu05.statusos.config.IosBarConfig
 import io.github.lyfofashu05.statusos.config.PrefsStore
 import io.github.lyfofashu05.statusos.databinding.ActivityMainBinding
-import io.github.lyfofashu05.statusos.model.DisplayCorners
 import io.github.lyfofashu05.statusos.xposed.ModuleStatus
 
 class MainActivity : AppCompatActivity() {
@@ -93,22 +92,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderCorners(enabled: Boolean) {
-        val corners = if (enabled) runCatching { DisplayCorners.read(this) }
-            .onFailure { Log.e("StatusOS", "Failed to read display corner radii", it) }.getOrNull() else null
-        binding.cornerSummary.text = when {
-            !enabled -> getString(R.string.corners_disabled)
-            corners == null -> getString(R.string.corners_unavailable)
-            else -> getString(R.string.settings_description, corners.panel, corners.panel / corners.density)
-        }
-        // Keep each glass group's background independent so disabling restores resource corners.
-        for (group in listOf(binding.appearanceGroup, binding.brightnessGroup, binding.barDetails)) {
-            group.background = checkNotNull(AppCompatResources.getDrawable(this, R.drawable.group)).mutate().also {
-                if (corners != null) (it as GradientDrawable).cornerRadius = corners.card.toFloat()
-            }
-        }
-    }
-
     private fun updateDetails(enabled: Boolean) {
         binding.barDetails.children.forEach { it.isEnabled = enabled }
         binding.barDetails.animate()
@@ -142,7 +125,6 @@ class MainActivity : AppCompatActivity() {
             binding.tvStatusSub,
             binding.hdrAppearance,
             binding.appearanceGroup,
-            binding.cornerSummary,
             binding.hdrBrightness,
             binding.brightnessGroup,
             binding.noteBrightness,
@@ -174,21 +156,10 @@ class MainActivity : AppCompatActivity() {
         binding.swEnabled.isChecked = prefs.isEnabled
         updateDetails(prefs.isEnabled)
         binding.swVideoBrightness.isChecked = prefs.videoBrightness
-        binding.swCorners.isChecked = prefs.unifiedCorners
-        renderCorners(prefs.unifiedCorners)
 
-        val notifyRestartNeeded = {
-            Toast.makeText(this, "Restart System UI to apply", Toast.LENGTH_SHORT).show()
-        }
         binding.swVideoBrightness.setOnCheckedChangeListener { v, checked ->
             prefs.videoBrightness = checked
             bounceFeedback(v)
-        }
-        binding.swCorners.setOnCheckedChangeListener { v, checked ->
-            prefs.unifiedCorners = checked
-            renderCorners(checked)
-            bounceFeedback(v)
-            notifyRestartNeeded()
         }
         binding.swHideNotifs.isChecked = prefs.isHideNotificationIcons
         binding.swClockCenter.isChecked = prefs.isIosClockLayout

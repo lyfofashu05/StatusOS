@@ -545,33 +545,57 @@ object SystemUiIosBarHook {
         return changed
     }
 
+    private fun isStockIconWantedVisible(child: View): Boolean {
+        if (hiddenStockIcons.containsKey(child)) return false
+        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull()
+        if (iconObj != null) {
+            return runCatching { XposedHelpers.getBooleanField(iconObj, "visible") }.getOrDefault(false)
+        }
+        return child.visibility == View.VISIBLE && child.alpha > 0.01f
+    }
+
+    private fun setStockIconVisibleState(child: View, state: Int) {
+        val called = runCatching {
+            XposedHelpers.callMethod(child, "setVisibleState", state, false)
+            true
+        }.getOrDefault(false)
+        if (!called) {
+            runCatching { XposedHelpers.setIntField(child, "mVisibleState", state) }
+        }
+    }
+
     private fun repackVisibleStockIcons(container: ViewGroup, config: HookConfig) {
         if (!config.isEnabled() || isSplitQsIconContainer(container)) return
         val d = container.resources.displayMetrics.density
         val iconGapPx = 3.5f * d
-        val visible = ArrayList<View>(container.childCount)
+        val fallbackW = (15f * d).roundToInt()
+        val visible = ArrayList<Pair<View, Int>>(container.childCount)
         for (i in 0 until container.childCount) {
             val child = container.getChildAt(i)
-            if (child.visibility != View.VISIBLE || child.alpha <= 0.01f) continue
-            if (hiddenStockIcons.containsKey(child)) continue
-            if (child.width <= 0) continue
-            visible.add(child)
+            if (!isStockIconWantedVisible(child)) continue
+            val cw = child.width.takeIf { it > 0 } ?: child.measuredWidth.takeIf { it > 0 } ?: fallbackW
+            visible.add(child to cw)
         }
         val totalW = if (visible.isEmpty()) {
             0f
         } else {
-            visible.sumOf { it.width } + (visible.size - 1) * iconGapPx
+            visible.sumOf { it.second } + (visible.size - 1) * iconGapPx
         }
         val cluster = synchronized(containerToCluster) { containerToCluster[container]?.get() }
         cluster?.updateStockIconsWidthPx(totalW)
 
         // Ensure visible stock icons are never clipped when positioned into the slot between speed & VoLTE.
         if (visible.isNotEmpty()) {
+            container.visibility = View.VISIBLE
+            container.alpha = 1f
             container.clipChildren = false
             container.clipToPadding = false
-            (container.parent as? ViewGroup)?.let { p ->
+            var p: Any? = container.parent
+            while (p is ViewGroup) {
                 p.clipChildren = false
                 p.clipToPadding = false
+                if (p.javaClass.name == CLS_PHONE_STATUS_BAR_VIEW) break
+                p = p.parent
             }
         }
 
@@ -588,8 +612,11 @@ object SystemUiIosBarHook {
             (w - container.paddingEnd).toFloat()
         }
         for (i in visible.size - 1 downTo 0) {
-            val child = visible[i]
-            val targetLeft = cursorRight - child.width
+            val (child, cw) = visible[i]
+            setStockIconVisibleState(child, 0) // STATE_ICON
+            if (child.visibility != View.VISIBLE) child.visibility = View.VISIBLE
+            if (child.alpha < 0.99f) child.alpha = 1f
+            val targetLeft = cursorRight - cw
             val targetTx = targetLeft - child.left
             if (kotlin.math.abs(child.translationX - targetTx) >= 0.5f) {
                 child.translationX = targetTx

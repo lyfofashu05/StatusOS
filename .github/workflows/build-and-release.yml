@@ -164,8 +164,8 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Stock icons between speed and VoLTE/VoNR/VoWiFi**: Reserved a dynamic horizontal slot inside \`IosNetworkClusterView\` right between network speed and the \`VoLTE\`/\`VoNR\`/\`VoWiFi\` badge so Bluetooth, headset, hotspot, rotate, and other visible stock icons always show with uniform padding in both portrait and landscape (zero gap when none are active).
-          - **Kept \`2.5.1-beta.1\` changes**: Volume Panel & Control Center/QS permanently removed, animated iOS Liquid Glass settings UI.
+          - **Portrait stock icons visible (BT/headset/hotspot/etc.)**: \`repackVisibleStockIcons\` now checks \`mIcon.visible\` instead of collapsed \`visibility/alpha\`, forces \`STATE_ICON\` + \`VISIBLE\` + \`alpha=1f\`, disables parent clipping, and places active stock icons right between network speed and \`VoLTE\`/\`VoNR\`/\`VoWiFi\` in portrait just like landscape.
+          - **Removed corners logic & toggle**: Dropped the Unified Corners toggle from the settings app and removed \`CornerHook\` / \`SystemSurfaceHook\` startup calls.
 
           ### Assets
           EOF

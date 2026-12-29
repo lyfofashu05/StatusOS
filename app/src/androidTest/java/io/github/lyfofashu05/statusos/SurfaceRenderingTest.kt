@@ -61,27 +61,12 @@ class SurfaceRenderingTest {
         }
     }
 
-    @Test fun settingsPreviewUsesPhysicalDisplayCorners() = withSettings { activity, binding ->
-        instrumentation.runOnMainSync {
-            val display = DisplayCorners.read(activity)
-            assertTrue(display.panel > 0)
-            assertEquals(display.panel, display.card + (8 * display.density).roundToInt())
-            if (binding.swCorners.isChecked) {
-                assertTrue(binding.cornerSummary.text.contains("${display.panel} px"))
-                for (group in listOf(binding.appearanceGroup, binding.brightnessGroup, binding.barDetails)) {
-                    assertEquals(display.card.toFloat(), (group.background as GradientDrawable).cornerRadius, 0f)
-                }
-            }
-        }
-    }
-
     /** 只读取设置页并按需导出应用自身画面。 */
     @Test fun activityBindsCurrentOptions() = withSettings { activity, binding ->
         instrumentation.runOnMainSync {
             val prefs = PrefsStore(activity)
             assertEquals(prefs.isEnabled, binding.swEnabled.isChecked)
             assertEquals(prefs.videoBrightness, binding.swVideoBrightness.isChecked)
-            assertEquals(prefs.unifiedCorners, binding.swCorners.isChecked)
             assertTrue(binding.tvStatusTitle.text.isNotBlank())
             if (InstrumentationRegistry.getArguments().getString("capture") == "true") {
                 // 在手机锁屏时只绘制应用自身，不接触锁屏或通知内容。
@@ -111,27 +96,15 @@ class SurfaceRenderingTest {
         val shared = activity.applicationContext.getSharedPreferences(IosBarConfig.PREFS_NAME, mode)
         val before = shared.all
         val continuity = prefs.videoBrightness
-        val corners = prefs.unifiedCorners
         val bar = prefs.isEnabled
         try {
             instrumentation.runOnMainSync {
                 binding.swVideoBrightness.isChecked = !continuity
                 assertEquals(!continuity, prefs.videoBrightness)
-                assertEquals(corners, prefs.unifiedCorners)
-                binding.swCorners.isChecked = !corners
-                assertEquals(!corners, prefs.unifiedCorners)
-                val preview = binding.appearanceGroup.background as GradientDrawable
-                val radius = if (corners) {
-                    (activity.getDrawable(io.github.lyfofashu05.statusos.R.drawable.group) as GradientDrawable).cornerRadius
-                } else {
-                    DisplayCorners.read(activity).card.toFloat()
-                }
-                assertEquals(radius, preview.cornerRadius, 0f)
                 assertEquals(bar, prefs.isEnabled)
             }
             assertTrue(shared.edit().commit())
             assertEquals(!continuity, shared.all[IosBarConfig.KEY_VIDEO_BRIGHTNESS])
-            assertEquals(!corners, shared.all[IosBarConfig.KEY_UNIFIED_CORNERS])
         } finally {
             val restore = shared.edit()
             for (key in listOf(IosBarConfig.KEY_IOS_CONTROL_CENTER, IosBarConfig.KEY_IOS_VOLUME,
@@ -235,7 +208,7 @@ class SurfaceRenderingTest {
                 root.measure(View.MeasureSpec.makeMeasureSpec(width, exact), View.MeasureSpec.makeMeasureSpec(height, exact))
                 root.layout(0, 0, width, height)
                 val controls = listOf(binding.swEnabled,
-                    binding.swCorners, binding.swVideoBrightness, binding.swDualSimStacked,
+                    binding.swVideoBrightness, binding.swDualSimStacked,
                     binding.swClockCenter, binding.swHideNotifs, binding.swBatteryCapsule, binding.swSyncKeyguard,
                     binding.swShowAccessories, binding.swVolteVonr, binding.swNetworkSpeed)
                 controls.forEach {
@@ -245,12 +218,11 @@ class SurfaceRenderingTest {
                     assertEquals(it.text.length, text.getLineEnd(text.lineCount - 1))
                     assertEquals(0, text.getEllipsisCount(text.lineCount - 1))
                 }
-                assertTrue(binding.swEnabled.bottom <= binding.swCorners.top)
-                val track = checkNotNull(binding.swCorners.trackTintList)
+                val track = checkNotNull(binding.swEnabled.trackTintList)
                 val checked = intArrayOf(android.R.attr.state_checked)
                 assertEquals(0xFF34C759.toInt(), track.getColorForState(checked, Color.TRANSPARENT))
                 assertEquals(theme.getColor(R.color.switch_off), track.defaultColor)
-                assertEquals(Color.WHITE, binding.swCorners.thumbTintList?.defaultColor)
+                assertEquals(Color.WHITE, binding.swEnabled.thumbTintList?.defaultColor)
                 assertTrue(binding.btnRestartSystemUi.top >= binding.barDetails.bottom)
             }
         }

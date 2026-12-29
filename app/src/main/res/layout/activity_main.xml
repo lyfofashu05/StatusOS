@@ -84,21 +84,7 @@
                     style="@style/Setting"
                     android:drawableStart="@drawable/ic_bar"
                     android:text="@string/settings_bar" />
-
-                <View
-                    style="@style/Line"
-                    android:layout_marginStart="58dp" />
-
-                <androidx.appcompat.widget.SwitchCompat
-                    android:id="@+id/swCorners"
-                    style="@style/Setting"
-                    android:drawableStart="@drawable/ic_corners"
-                    android:text="@string/settings_corners" />
             </LinearLayout>
-
-            <TextView
-                android:id="@+id/cornerSummary"
-                style="@style/Note" />
 
             <TextView
                 android:id="@+id/hdrBrightness"

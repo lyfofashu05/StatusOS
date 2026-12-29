@@ -42,14 +42,11 @@ class HookConfig {
     }
 
     // 控制中心与通知会缓存轮廓。进程启动时读一次，避免拖动音量时反复访问偏好文件。
-    fun surfaceOptions(): SurfaceOptions {
-        val current = checkNotNull(refreshIfNeeded()) { "Unable to read StatusOS shared preferences" }
-        return SurfaceOptions(
-            iosVolume = false,
-            unifiedCorners = current.getBoolean(IosBarConfig.KEY_UNIFIED_CORNERS, IosBarConfig.DEFAULT_UNIFIED_CORNERS),
-            iosControlCenter = false
-        )
-    }
+    fun surfaceOptions(): SurfaceOptions = SurfaceOptions(
+        iosVolume = false,
+        unifiedCorners = false,
+        iosControlCenter = false
+    )
 
     fun videoBrightness(): Boolean =
         checkNotNull(refreshIfNeeded()) { "Unable to read StatusOS brightness continuity preferences" }
