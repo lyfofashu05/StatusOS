@@ -107,21 +107,9 @@ class HookConfig {
             IosBarConfig.DEFAULT_SHOW_NETWORK_SPEED
         ) ?: IosBarConfig.DEFAULT_SHOW_NETWORK_SPEED
 
-    fun getScaleFactor(): Float {
-        val pct = refreshIfNeeded()?.getInt(
-            IosBarConfig.KEY_SCALE_PERCENT,
-            IosBarConfig.DEFAULT_SCALE_PERCENT
-        ) ?: IosBarConfig.DEFAULT_SCALE_PERCENT
-        return pct.coerceIn(IosBarConfig.MIN_SCALE_PERCENT, IosBarConfig.MAX_SCALE_PERCENT) / 100f
-    }
+    fun getScaleFactor(): Float = 1.0f
 
-    fun getClockSizeDp(): Float {
-        val raw = refreshIfNeeded()?.getInt(
-            IosBarConfig.KEY_CLOCK_SIZE_DP_X10,
-            IosBarConfig.DEFAULT_CLOCK_SIZE_DP_X10
-        ) ?: IosBarConfig.DEFAULT_CLOCK_SIZE_DP_X10
-        return raw.coerceIn(IosBarConfig.MIN_CLOCK_SIZE_DP_X10, IosBarConfig.MAX_CLOCK_SIZE_DP_X10) / 10f
-    }
+    fun getClockSizeDp(): Float = 14.0f
 
     private companion object {
         private const val RELOAD_THROTTLE_MS = 500L

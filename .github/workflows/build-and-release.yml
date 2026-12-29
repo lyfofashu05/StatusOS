@@ -164,9 +164,9 @@ jobs:
           ## StatusOS ${VERSION_NAME}
 
           ### Changes
-          - **Removed fake ringer swing/shake**: Dropped the synthetic bell-swing \`rotation\` and horizontal buzz \`translationX\` animators so silent (\`slot='mute'\`) and vibrate (\`slot='volume'\`) icons no longer play non-stock shake animations.
-          - **Native stock drawable loading**: Loads fresh \`Icon.loadDrawable\` instances first so any native \`AnimatedVectorDrawable\` / \`Animatable\` inside stock OriginOS \`stat_sys_ringer_silent.xml\` / \`stat_sys_ringer_vibrate.xml\` plays uninterrupted via \`Animatable.start()\`.
-          - **Clean stock-like transition**: Uses a subtle \`180 ms\` fade + micro-scale + smooth width/margin expand/collapse when showing/hiding, and a crisp \`150 ms\` crossfade when switching directly between silent and vibrate, while keeping uniform \`5 dp\` padding beside the clock.
+          - **Removed all sliders**: Dropped both the scale and clock-size sliders from the settings UI and locked internal scale to \`1.0x\` with a fixed \`14 dp\` baseline.
+          - **Uniform \`14 dp\` sizing**: Clock, keyguard carrier text, stock ringer icon, battery, RAT label (\`4G/5G/3G/E\`), and signal/Wi-Fi glyphs now share a consistent \`14 dp\` visual baseline.
+          - **Horizontal notification icon stacking**: Inside OriginOS 7 \`VivoIconMerger\` (\`app:id/notificationIcons\`), the **4 newest** notifications (sorted by \`postTime\`) stay separate at full size while up to **3 older** notifications stack horizontally with subtle overlap, descending scale, alpha, and z-order, clamped cleanly before the camera cutout.
 
           ### Assets
           EOF

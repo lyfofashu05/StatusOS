@@ -46,21 +46,6 @@
         <item name="showText">false</item>
         <item name="splitTrack">false</item>
     </style>
-    <style name="Adjustment" parent="Widget.MaterialComponents.Slider">
-        <item name="tickVisible">false</item>
-        <item name="trackHeight">4dp</item>
-        <item name="trackColorActive">@color/accent</item>
-        <item name="trackColorInactive">@color/switch_off</item>
-        <item name="thumbColor">@android:color/white</item>
-        <item name="thumbWidth">24dp</item>
-        <item name="thumbHeight">24dp</item>
-        <item name="thumbElevation">3dp</item>
-        <item name="thumbStrokeColor">#20000000</item>
-        <item name="thumbStrokeWidth">0.5dp</item>
-        <item name="thumbTrackGapSize">0dp</item>
-        <item name="trackStopIndicatorSize">0dp</item>
-        <item name="labelBehavior">gone</item>
-    </style>
     <style name="Line">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">0.5dp</item>

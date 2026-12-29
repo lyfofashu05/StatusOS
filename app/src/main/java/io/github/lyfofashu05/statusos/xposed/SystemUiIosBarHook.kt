@@ -583,7 +583,7 @@ object SystemUiIosBarHook {
         val clock = if (clockId != 0) capsule.findViewById<View>(clockId) else null
         val insertIdx = if (clock != null) (capsule.indexOfChild(clock) + 1).coerceAtMost(capsule.childCount) else 1
         val d = res.displayMetrics.density
-        val sizePx = (15f * d).roundToInt()
+        val sizePx = (14f * d).roundToInt()
         val gapPx = (START_ITEM_GAP_DP * d).roundToInt()
         val iv = ImageView(bar.context).apply {
             tag = TAG_STOCK_RINGER
@@ -840,7 +840,7 @@ object SystemUiIosBarHook {
         val clockId = res.getIdentifier("clock", "id", pkg)
         val clock = if (clockId != 0) bar.findViewById<TextView>(clockId) else null
         val fgColor = clock?.currentTextColor ?: Color.WHITE
-        val sizePx = (15f * d * config.getScaleFactor()).roundToInt()
+        val sizePx = (14f * d * config.getScaleFactor()).roundToInt()
 
         if (sourceSlot != prevSlot || iv.visibility != View.VISIBLE) {
             val drawable = resolveStockIconDrawable(source)
@@ -1524,7 +1524,7 @@ object SystemUiIosBarHook {
                 }
                 if (enabled && config.isIosClockLayout()) {
                     carrier.typeface = StatusBarFont.get(ctx, 600)
-                    carrier.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f * config.getScaleFactor())
+                    carrier.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.0f * config.getScaleFactor())
                     carrier.gravity = Gravity.CENTER_VERTICAL or Gravity.START
                     if (unlockedStartInsetPx >= 0) {
                         (carrier.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
@@ -1718,18 +1718,129 @@ object SystemUiIosBarHook {
             // Hook the declaring class because NotificationIconContainer doesn't override setVisibility.
             val syncHook = object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    val view = param.thisObject as? View ?: return
+                    val view = param.thisObject as? ViewGroup ?: return
                     if (!isInsidePhoneStatusBar(view)) return
                     if (config.isEnabled() && config.isHideNotificationIcons()) {
                         if (view.visibility != View.GONE) view.visibility = View.GONE
-                    } else if (view.visibility == View.GONE) {
+                        return
+                    }
+                    if (view.visibility == View.GONE) {
                         view.visibility = View.VISIBLE
+                    }
+                    if (config.isEnabled()) {
+                        applyHorizontalNotificationStack(view)
                     }
                 }
             }
             XposedBridge.hookAllMethods(cls, "updateState", syncHook)
             XposedBridge.hookAllMethods(cls, "onLayout", syncHook)
+            runCatching { XposedBridge.hookAllMethods(cls, "applyIconStates", syncHook) }
         }.onFailure { XposedBridge.log("StatusOS: NotificationIconContainer hook failed: $it") }
+    }
+
+    private fun readNotificationPostTime(child: View): Long {
+        val sbn = runCatching { XposedHelpers.callMethod(child, "getStatusBarNotification") }.getOrNull()
+            ?: runCatching { XposedHelpers.getObjectField(child, "mNotification") }.getOrNull()
+            ?: return 0L
+        return runCatching { XposedHelpers.callMethod(sbn, "getPostTime") as? Long }.getOrNull()
+            ?: runCatching { XposedHelpers.getLongField(sbn, "postTime") }.getOrNull()
+            ?: 0L
+    }
+
+    private fun isNotificationIconView(child: View): Boolean {
+        val sbn = runCatching { XposedHelpers.callMethod(child, "getStatusBarNotification") }.getOrNull()
+            ?: runCatching { XposedHelpers.getObjectField(child, "mNotification") }.getOrNull()
+        if (sbn == null) return false
+        val iconObj = runCatching { XposedHelpers.getObjectField(child, "mIcon") }.getOrNull() ?: return true
+        return runCatching { XposedHelpers.getBooleanField(iconObj, "visible") }.getOrDefault(true)
+    }
+
+    private fun setNotifIconVisibleState(child: View, state: Int) {
+        val called = runCatching {
+            XposedHelpers.callMethod(child, "setVisibleState", state, false)
+            true
+        }.getOrDefault(false)
+        if (!called) {
+            runCatching { XposedHelpers.setIntField(child, "mVisibleState", state) }
+        }
+    }
+
+    private fun applyHorizontalNotificationStack(container: ViewGroup) {
+        val count = container.childCount
+        if (count == 0) return
+
+        data class Entry(val view: View, val postTime: Long, val index: Int)
+        val active = ArrayList<Entry>(count)
+        for (i in 0 until count) {
+            val child = container.getChildAt(i)
+            if (isNotificationIconView(child)) {
+                active.add(Entry(child, readNotificationPostTime(child), i))
+            } else {
+                // Hide overflow dot/more icon while custom horizontal stacking is active.
+                child.alpha = 0f
+                child.translationX = 0f
+                child.translationZ = 0f
+                setNotifIconVisibleState(child, 2) // STATE_HIDDEN
+            }
+        }
+        if (active.isEmpty()) return
+
+        // Newest notifications first; preserve original order on identical timestamps.
+        active.sortWith(compareByDescending<Entry> { it.postTime }.thenBy { it.index })
+
+        val d = container.resources.displayMetrics.density
+        val maxUnstacked = 4
+        val maxStackedVisible = 3
+        val totalVisible = minOf(active.size, maxUnstacked + maxStackedVisible)
+        val unstackedCount = minOf(active.size, maxUnstacked)
+        val stackedCount = (totalVisible - unstackedCount).coerceAtLeast(0)
+
+        val baseIconW = active.first().view.width.takeIf { it > 0 } ?: (14f * d).roundToInt()
+        val normalGapPx = 3.5f * d
+        val stackPeekPx = 5.5f * d
+        val maxContainerW = container.width
+        val maxX = if (maxContainerW > 0) (maxContainerW - baseIconW).coerceAtLeast(0).toFloat() else Float.MAX_VALUE
+
+        val rawSpan = if (totalVisible <= 1) {
+            0f
+        } else {
+            (unstackedCount - 1).coerceAtLeast(0) * (baseIconW + normalGapPx) + stackedCount * stackPeekPx
+        }
+        val fitScale = if (maxX < Float.MAX_VALUE && rawSpan > maxX && rawSpan > 0f) maxX / rawSpan else 1f
+        val stepNormal = (baseIconW + normalGapPx) * fitScale
+        val stepStack = stackPeekPx * fitScale
+
+        for (i in active.indices) {
+            val child = active[i].view
+            if (i < unstackedCount) {
+                setNotifIconVisibleState(child, 0) // STATE_ICON
+                child.visibility = View.VISIBLE
+                child.alpha = 1f
+                child.scaleX = 1f
+                child.scaleY = 1f
+                child.translationX = (i * stepNormal).coerceAtMost(maxX)
+                child.translationZ = (totalVisible - i).toFloat() * d
+            } else if (i < totalVisible) {
+                val stackIdx = i - unstackedCount + 1 // 1..3
+                val baseX = (unstackedCount - 1).coerceAtLeast(0) * stepNormal
+                val scale = (1f - stackIdx * 0.07f).coerceAtLeast(0.76f)
+                val alpha = (1f - stackIdx * 0.16f).coerceAtLeast(0.48f)
+                setNotifIconVisibleState(child, 0) // STATE_ICON
+                child.visibility = View.VISIBLE
+                child.alpha = alpha
+                child.scaleX = scale
+                child.scaleY = scale
+                child.translationX = (baseX + stackIdx * stepStack).coerceAtMost(maxX)
+                child.translationZ = (totalVisible - i).toFloat() * d
+            } else {
+                setNotifIconVisibleState(child, 2) // STATE_HIDDEN
+                child.alpha = 0f
+                child.scaleX = 0.7f
+                child.scaleY = 0.7f
+                child.translationX = maxX.takeIf { it < Float.MAX_VALUE } ?: 0f
+                child.translationZ = 0f
+            }
+        }
     }
 
     private fun isInsidePhoneStatusBar(view: View): Boolean {

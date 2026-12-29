@@ -63,7 +63,7 @@ object IosBarConfig {
     const val DEFAULT_SHOW_VOLTE_VONR = true
     const val DEFAULT_SHOW_NETWORK_SPEED = true
     const val DEFAULT_SCALE_PERCENT = 100
-    const val DEFAULT_CLOCK_SIZE_DP_X10 = 150
+    const val DEFAULT_CLOCK_SIZE_DP_X10 = 140
 
     const val MIN_SCALE_PERCENT = 85
     const val MAX_SCALE_PERCENT = 115

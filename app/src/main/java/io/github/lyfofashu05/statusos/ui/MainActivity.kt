@@ -12,7 +12,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
-import com.google.android.material.slider.Slider
 import io.github.lyfofashu05.statusos.BuildConfig
 import io.github.lyfofashu05.statusos.R
 import io.github.lyfofashu05.statusos.config.IosBarConfig
@@ -20,7 +19,6 @@ import io.github.lyfofashu05.statusos.config.PrefsStore
 import io.github.lyfofashu05.statusos.databinding.ActivityMainBinding
 import io.github.lyfofashu05.statusos.model.DisplayCorners
 import io.github.lyfofashu05.statusos.xposed.ModuleStatus
-import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -107,14 +105,6 @@ class MainActivity : AppCompatActivity() {
         binding.swVolteVonr.isChecked = prefs.isShowVolteVonr
         binding.swNetworkSpeed.isChecked = prefs.isShowNetworkSpeed
 
-        val snappedScale = snapSliderValue(binding.sliderScale, prefs.scalePercent.toFloat())
-        binding.sliderScale.value = snappedScale
-        binding.tvScaleLabel.text = getString(R.string.icon_size, snappedScale.toInt())
-
-        val snappedClockSize = snapSliderValue(binding.sliderClockSize, prefs.clockSizeDpX10.toFloat())
-        binding.sliderClockSize.value = snappedClockSize
-        binding.tvClockSizeLabel.text = getString(R.string.clock_size, snappedClockSize / 10f)
-
         val notify = { sendBroadcast(Intent(IosBarConfig.ACTION_RELOAD_CONFIG).setPackage(IosBarConfig.SYSTEMUI_PACKAGE)) }
 
         binding.swEnabled.setOnCheckedChangeListener { _, v -> prefs.isEnabled = v; updateDetails(v); notify() }
@@ -126,24 +116,6 @@ class MainActivity : AppCompatActivity() {
         binding.swShowAccessories.setOnCheckedChangeListener { _, v -> prefs.isShowStatusAccessories = v; notify() }
         binding.swVolteVonr.setOnCheckedChangeListener { _, v -> prefs.isShowVolteVonr = v; notify() }
         binding.swNetworkSpeed.setOnCheckedChangeListener { _, v -> prefs.isShowNetworkSpeed = v; notify() }
-
-        binding.sliderScale.addOnChangeListener { _, v, fromUser ->
-            val pct = v.toInt()
-            binding.tvScaleLabel.text = getString(R.string.icon_size, pct)
-            if (fromUser) {
-                prefs.scalePercent = pct
-                notify()
-            }
-        }
-
-        binding.sliderClockSize.addOnChangeListener { _, v, fromUser ->
-            val raw = v.toInt()
-            binding.tvClockSizeLabel.text = getString(R.string.clock_size, raw / 10f)
-            if (fromUser) {
-                prefs.clockSizeDpX10 = raw
-                notify()
-            }
-        }
 
         binding.btnRestartSystemUi.setOnClickListener {
             Thread {
@@ -170,13 +142,5 @@ class MainActivity : AppCompatActivity() {
                 }
             }.start()
         }
-    }
-
-    private fun snapSliderValue(slider: Slider, raw: Float): Float {
-        val clamped = raw.coerceIn(slider.valueFrom, slider.valueTo)
-        val step = slider.stepSize
-        if (step <= 0f) return clamped
-        val steps = ((clamped - slider.valueFrom) / step).roundToInt()
-        return (slider.valueFrom + steps * step).coerceIn(slider.valueFrom, slider.valueTo)
     }
 }

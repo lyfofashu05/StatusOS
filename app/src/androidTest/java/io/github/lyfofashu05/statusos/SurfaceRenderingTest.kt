@@ -84,7 +84,6 @@ class SurfaceRenderingTest {
             assertEquals(prefs.videoBrightness, binding.swVideoBrightness.isChecked)
             assertEquals(prefs.iosVolume, binding.swVolume.isChecked)
             assertEquals(prefs.unifiedCorners, binding.swCorners.isChecked)
-            assertEquals(prefs.scalePercent.toFloat(), binding.sliderScale.value, 0f)
             assertTrue(binding.tvStatusTitle.text.isNotBlank())
             if (InstrumentationRegistry.getArguments().getString("capture") == "true") {
                 // 在手机锁屏时只绘制应用自身，不接触锁屏或通知内容。

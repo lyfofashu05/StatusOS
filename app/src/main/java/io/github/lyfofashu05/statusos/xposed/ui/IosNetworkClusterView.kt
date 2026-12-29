@@ -205,21 +205,21 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
 
     private fun unit(): Float = resources.displayMetrics.density * scale
 
-    private fun designUnit(u: Float): Float = 0.122f * u
+    private fun designUnit(u: Float): Float = 0.135f * u
 
     private fun isDualStackedActive(): Boolean =
         networkState.sims.size >= 2 && dualSimStacked
 
     private fun slot1WidthPx(u: Float): Float = when {
-        networkState.airplaneMode -> 14.8f * u
-        isDualStackedActive() -> 18.0f * u
-        networkState.sims.isNotEmpty() -> 17.4f * u
+        networkState.airplaneMode -> 16.4f * u
+        isDualStackedActive() -> 19.9f * u
+        networkState.sims.isNotEmpty() -> 19.2f * u
         else -> 0f
     }
 
     private fun slot2WidthPx(u: Float): Pair<Float, String?> {
         if (networkState.wifiConnected) {
-            return (15.8f * u) to null
+            return (17.5f * u) to null
         }
         val rat = IosStatusRules.resolveVisibleRatLabel(networkState)
         if (!rat.isNullOrEmpty()) {
@@ -524,7 +524,7 @@ class IosNetworkClusterView(context: Context) : View(context), NetworkStateView 
     }
 
     private companion object {
-        const val RAT_TEXT_DP = 13.0f
+        const val RAT_TEXT_DP = 14.0f
         const val RAT_SUFFIX_SCALE = 0.72f
         const val RAT_DOUBLE_PLUS_SCALE = 0.60f
         const val RAT_SUFFIX_GAP_DP = 0.65f
