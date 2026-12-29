@@ -7,8 +7,12 @@ import java.lang.reflect.Method
 /** 各入口分开安装。ROM 改名时报告具体入口和异常，其他独立组件继续使用原有实现。 */
 internal inline fun installPart(label: String, install: () -> Unit) {
     runCatching { install() }
-        .onSuccess { XposedBridge.log("StatusOS: $label hooked") }
+        .onSuccess {
+            android.util.Log.i("StatusOS", "$label hooked")
+            XposedBridge.log("StatusOS: $label hooked")
+        }
         .onFailure {
+            android.util.Log.e("StatusOS", "failed to hook $label", it)
             XposedBridge.log("StatusOS: failed to hook $label")
             XposedBridge.log(it)
         }
